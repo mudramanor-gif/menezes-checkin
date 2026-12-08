@@ -1172,6 +1172,73 @@
       border: 1px solid rgba(184, 137, 42, 0.25);
       box-shadow: 0 24px 60px rgba(10, 28, 20, 0.28);
     }
+
+    .status-placed {
+      display: inline-block;
+      background: #e0f2fe;
+      color: #075985;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .status-preparing {
+      display: inline-block;
+      background: #fef3c7;
+      color: #92400e;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .status-delivered {
+      display: inline-block;
+      background: #dcfce7;
+      color: #166534;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .filter-chip-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 8px 0 10px;
+    }
+
+    .filter-chip {
+      border: 1px solid #cfd6cf;
+      background: #ffffff;
+      color: var(--ink);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    .filter-chip.active {
+      background: var(--green);
+      color: #ffffff;
+      border-color: var(--green);
+    }
+
+    .tally-action-btn.prep {
+      border-color: #d97706;
+      background: #fffbeb;
+      color: #92400e;
+    }
+
+    .tally-action-btn.deliver {
+      border-color: #15803d;
+      background: #dcfce7;
+      color: #14532d;
+    }
   </style>
 </head>
 <body>
@@ -1195,7 +1262,10 @@
       <span class="backup-pill" id="sessionUserLabel">Staff: —</span>
       <span id="cloudSyncIndicator" style="font-size:11px; color:var(--muted); font-weight:600;"></span>
       <div class="nav-actions">
+        <button type="button" class="link-btn" id="syncNowBtn" onclick="manualRefreshAll()">Sync Now</button>
+        <button type="button" class="link-btn" id="handoverNavBtn" onclick="openHandoverModal()">Orders & Handover</button>
         <button type="button" class="link-btn" id="stockNavBtn" onclick="openStockModal()">Stock</button>
+        <button type="button" class="link-btn" id="misNavBtn" onclick="openMisModal()">Brand MIS</button>
         <button type="button" class="link-btn" id="tallyNavBtn" onclick="openRecordsModal()">Tally & Audit</button>
         <button type="button" class="link-btn" id="adminNavBtn" onclick="openSettingsModal()">Super Admin</button>
         <button type="button" class="link-btn" onclick="lockSession()">Lock / Switch</button>
@@ -1403,7 +1473,7 @@
       <div class="catalog-editor-box">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <strong style="font-size:13px; color:var(--green);">Staff Accounts & Per-Staff Permissions</strong>
-          <button type="button" class="link-btn" onclick="addStaffEditorRow('', '', '', 'Staff', 'Active', true, true, false)">+ Add Staff</button>
+          <button type="button" class="link-btn" onclick="addStaffEditorRow('', '', '', 'Staff', 'Active', true, true, false, false, true)" >+ Add Staff</button>
         </div>
         <div id="staffEditorRows"></div>
       </div>
@@ -1441,6 +1511,28 @@
         <div id="catalogSyncStatus" style="font-size:11.5px; color:var(--green); font-weight:600; margin-top:6px;"></div>
       </div>
 
+      <div class="catalog-editor-box">
+        <strong style="font-size:13px; color:var(--green); display:block; margin-bottom:6px;">Order &amp; Handover Workflow Configuration</strong>
+        <div class="field" style="margin-bottom:8px;">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:600; margin-bottom:6px;">
+            <input type="checkbox" id="enableHandoverFlowToggle" style="width:18px; height:18px;" checked />
+            Enable Two-Person Handover &amp; Order Status Tracking
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:600; margin-bottom:6px;">
+            <input type="checkbox" id="allowAllStaffDeliverToggle" style="width:18px; height:18px;" checked />
+            Allow All Active Staff (plus Managers &amp; Super Admin) to Mark Delivered by Default
+          </label>
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:600;">
+            <input type="checkbox" id="requirePreparingBeforeDeliveredToggle" style="width:18px; height:18px;" />
+            Require "Preparing" stage before marking "Delivered" (when unchecked, allows direct 1-tap Delivered)
+          </label>
+        </div>
+        <div class="field" style="margin-bottom:0;">
+          <label for="workflowStagesInput" style="font-size:12px;">Configured Flow Stages (Default: Order Placed → Preparing → Delivered)</label>
+          <input type="text" id="workflowStagesInput" value="Order Placed -> Preparing -> Delivered" />
+        </div>
+      </div>
+
       <div class="field">
         <label for="defaultReceiptNoteInput">Default Custom Message on Receipts</label>
         <input type="text" id="defaultReceiptNoteInput" placeholder="e.g., Thank you for shopping with us! Merry Christmas & Happy New Year!" />
@@ -1475,14 +1567,114 @@
 
       <details style="margin-top:8px; font-size:12px; color:var(--muted);">
         <summary style="cursor:pointer; font-weight:700; color:var(--green);">View Full Google Apps Script Code (Auth, Staff Users, Audit Log, Orders & 3-Brand Sync)</summary>
-        <div class="code-snippet">function doGet(e) {
+        <div class="code-snippet">function rebuildBrandDayWiseMIS(ss) {
+  var misSheet = ss.getSheetByName("Brand Day-Wise MIS") || ss.insertSheet("Brand Day-Wise MIS");
+  var logSheet = ss.getSheetByName("Sales Log");
+  var itemSheet = ss.getSheetByName("Itemized Sales");
+  var priceSheet = ss.getSheetByName("Product Price List");
+
+  // Map Product -> Brand from Product Price List
+  var prodBrandMap = {};
+  if (priceSheet && priceSheet.getLastRow() >= 8) {
+    var pVals = priceSheet.getRange(8, 3, priceSheet.getLastRow() - 7, 2).getValues();
+    pVals.forEach(function(r) {
+      var p = String(r[0] || "").trim();
+      var b = String(r[1] || "Menezes Alimento").trim();
+      if (p && p !== "Total Products") prodBrandMap[p.toLowerCase()] = b;
+    });
+  }
+
+  // Parse brand splits per order from Sales Log Itemized Breakdown (col 5) or fallback to Itemized Sales
+  var dayMap = {};
+  var totals = { ate: 0, ma: 0, rkp: 0, units: 0, grand: 0 };
+
+  function ensureDay(dKey) {
+    if (!dayMap[dKey]) {
+      dayMap[dKey] = { date: dKey, ate: 0, ma: 0, rkp: 0, units: 0, grand: 0 };
+    }
+    return dayMap[dKey];
+  }
+
+  function extractDateLabel(rawTs) {
+    if (rawTs instanceof Date) {
+      return Utilities.formatDate(rawTs, ss.getSpreadsheetTimeZone() || "Asia/Kolkata", "yyyy-MM-dd");
+    }
+    var s = String(rawTs || "").trim();
+    var mIso = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
+    if (mIso) return mIso[1] + "-" + ("0" + mIso[2]).slice(-2) + "-" + ("0" + mIso[3]).slice(-2);
+    var dPart = s.split(",")[0].trim();
+    var parts = dPart.split(/[\/-]/);
+    if (parts.length === 3 && parts[2].length === 4) {
+      return parts[2] + "-" + ("0" + parts[1]).slice(-2) + "-" + ("0" + parts[0]).slice(-2);
+    }
+    return dPart || "Unknown";
+  }
+
+  if (logSheet && logSheet.getLastRow() >= 2) {
+    var lVals = logSheet.getRange(2, 1, logSheet.getLastRow() - 1, 7).getValues();
+    lVals.forEach(function(r) {
+      if (!r[0] && !r[1]) return;
+      var dKey = extractDateLabel(r[0]);
+      var rowObj = ensureDay(dKey);
+      var breakdown = String(r[4] || "");
+      var orderQty = Number(r[5]) || 0;
+      var orderAmt = Number(r[6]) || 0;
+      rowObj.units += orderQty;
+      rowObj.grand += orderAmt;
+      totals.units += orderQty;
+      totals.grand += orderAmt;
+
+      var segments = breakdown.split("|");
+      var parsedAny = false;
+      segments.forEach(function(seg) {
+        var bm = seg.match(/\[([^\]]+)\]:\s*₹?([\d.]+)\s*x\s*(\d+)\s*=\s*₹?([\d.]+)/i);
+        if (bm) {
+          parsedAny = true;
+          var bName = String(bm[1] || "").trim();
+          var lineVal = Number(bm[4]) || 0;
+          if (bName === "Arabian Tide Essentials") { rowObj.ate += lineVal; totals.ate += lineVal; }
+          else if (bName === "RK Plated") { rowObj.rkp += lineVal; totals.rkp += lineVal; }
+          else { rowObj.ma += lineVal; totals.ma += lineVal; }
+        }
+      });
+      if (!parsedAny && orderAmt > 0) {
+        rowObj.ma += orderAmt;
+        totals.ma += orderAmt;
+      }
+    });
+  }
+
+  misSheet.clearContents();
+  misSheet.appendRow(["Menezes Alimento · Day-Wise Brand Revenue MIS"]);
+  misSheet.appendRow(["Date", "Arabian Tide Essentials (INR)", "Menezes Alimento (INR)", "RK Plated (INR)", "Total Units Sold", "Day Grand Total (INR)"]);
+
+  var sortedDates = Object.keys(dayMap).sort().reverse();
+  sortedDates.forEach(function(dk) {
+    var d = dayMap[dk];
+    misSheet.appendRow([d.date, d.ate, d.ma, d.rkp, d.units, d.grand]);
+  });
+
+  misSheet.appendRow(["GRAND TOTAL", totals.ate, totals.ma, totals.rkp, totals.units, totals.grand]);
+}
+
+function doGet(e) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var out = { staffList: [], catalog: [] };
+  var out = {
+    staffList: [],
+    catalog: [],
+    salesLog: [],
+    itemizedSales: [],
+    auditLog: []
+  };
+
+  // 1. Staff Users (10 columns)
   var stSheet = ss.getSheetByName("Staff Users");
   if (stSheet && stSheet.getLastRow() >= 2) {
-    var sRows = stSheet.getRange(2, 1, stSheet.getLastRow() - 1, 9).getValues();
+    var sCols = Math.max(10, stSheet.getLastColumn());
+    var sRows = stSheet.getRange(2, 1, stSheet.getLastRow() - 1, sCols).getValues();
     sRows.forEach(function(r) {
       if (r[0] && r[1]) {
+        var delCell = String(r[9] || "").trim().toLowerCase();
         out.staffList.push({
           name: String(r[0]),
           mobile: String(r[1]).replace(/^'/, ""),
@@ -1492,245 +1684,422 @@
           canViewTally: String(r[5]).toLowerCase() === "yes",
           canExportCsv: String(r[6]).toLowerCase() === "yes",
           password: String(r[7] || ""),
-          canEditStock: String(r[8]).toLowerCase() === "yes"
+          canEditStock: String(r[8]).toLowerCase() === "yes",
+          canMarkDelivered: delCell === "" ? true : (delCell === "yes")
         });
       }
     });
   }
+
+  // 2. Inventory Stock lookup map
+  var stockMap = {};
+  var invSheet = ss.getSheetByName("Inventory Stock");
+  if (invSheet && invSheet.getLastRow() >= 7) {
+    var iRows = invSheet.getRange(7, 2, invSheet.getLastRow() - 6, 4).getValues();
+    iRows.forEach(function(r) {
+      var p = String(r[0] || "").trim();
+      var b = String(r[1] || "Menezes Alimento").trim();
+      if (p && p.toLowerCase().indexOf("total") !== 0) {
+        stockMap[p + "||" + b] = Number(r[2]) || 50;
+      }
+    });
+  }
+
+  // 3. Product Price List
   var prSheet = ss.getSheetByName("Product Price List");
   if (prSheet && prSheet.getLastRow() >= 8) {
     var pRows = prSheet.getRange(8, 2, prSheet.getLastRow() - 7, 5).getValues();
     pRows.forEach(function(r) {
-      if (r[1] && String(r[1]) !== "Total Products") {
+      var prodName = String(r[1] || "").trim();
+      var brandName = String(r[2] || "Menezes Alimento").trim();
+      if (prodName && prodName !== "Total Products" && isNaN(Number(prodName))) {
+        var key = prodName + "||" + brandName;
         out.catalog.push({
-          name: String(r[1]),
-          brand: String(r[2] || "Menezes Alimento"),
-          price: Number(r[3]) || 0
+          name: prodName,
+          brand: brandName,
+          price: Number(r[3]) || 0,
+          openingStock: stockMap[key] !== undefined ? stockMap[key] : 50
         });
       }
     });
   }
+
+  // 4. Itemized Sales (grouped by Timestamp + Guest Name + brand lookup)
+  var prodBrandLookup = {};
+  out.catalog.forEach(function(c) {
+    if (c.name) prodBrandLookup[String(c.name).trim().toLowerCase()] = c.brand || "Menezes Alimento";
+  });
+  var itemMap = {};
+  var itSheet = ss.getSheetByName("Itemized Sales");
+  if (itSheet && itSheet.getLastRow() >= 2) {
+    var itRows = itSheet.getRange(2, 1, itSheet.getLastRow() - 1, 8).getValues();
+    itRows.forEach(function(r) {
+      if (!r[0] && !r[1]) return;
+      var ts = (r[0] instanceof Date) ? r[0].toLocaleString("en-IN") : String(r[0]);
+      var guest = String(r[1] || "");
+      var k = ts + "||" + guest;
+      if (!itemMap[k]) itemMap[k] = [];
+      var pStr = String(r[3] || "").trim();
+      itemMap[k].push({
+        product: pStr,
+        brand: prodBrandLookup[pStr.toLowerCase()] || "Menezes Alimento",
+        unitPrice: Number(r[4]) || 0,
+        quantity: Number(r[5]) || 1,
+        lineTotal: Number(r[6]) || 0
+      });
+    });
+  }
+
+  // 5. Sales Log (16 columns including Order No, Order Status, Handed Over By, Delivered At)
+  var logSheet = ss.getSheetByName("Sales Log");
+  if (logSheet && logSheet.getLastRow() >= 2) {
+    var lCols = Math.max(16, logSheet.getLastColumn());
+    var lRows = logSheet.getRange(2, 1, logSheet.getLastRow() - 1, lCols).getValues();
+    for (var idx = lRows.length - 1; idx >= 0; idx--) {
+      var r = lRows[idx];
+      if (!r[0] && !r[1]) continue;
+      var ts = (r[0] instanceof Date) ? r[0].toLocaleString("en-IN") : String(r[0]);
+      var guest = String(r[1] || "");
+      var k = ts + "||" + guest;
+      var recStatus = String(r[8] || "Pending");
+      var rawOrderNo = String(r[12] || "").trim();
+      var computedOrderNo = rawOrderNo || ("ORD-" + String(idx + 1).padStart(4, "0"));
+      var rawOrderStatus = String(r[13] || "").trim() || "Order Placed";
+      var hydratedItems = (itemMap[k] || []).map(function(it) { return { product: it.product, brand: it.brand, unitPrice: it.unitPrice, quantity: it.quantity, lineTotal: it.lineTotal }; });
+      var rawBreakdown = String(r[4] || "");
+      if (rawBreakdown && hydratedItems.length > 0) {
+        var segs = rawBreakdown.split("|");
+        segs.forEach(function(seg, sIdx) {
+          var bm = seg.match(/^\s*(.+?)\s*\[([^\]]+)\]:/);
+          if (bm && hydratedItems[sIdx] && hydratedItems[sIdx].product === bm[1].trim()) {
+            hydratedItems[sIdx].brand = bm[2].trim();
+          }
+        });
+      }
+      out.salesLog.push({
+        receiptNo: "INV-" + String(idx + 1).padStart(4, "0"),
+        orderNo: computedOrderNo,
+        orderStatus: rawOrderStatus,
+        handedOverBy: String(r[14] || ""),
+        deliveredAt: String(r[15] || ""),
+        timestamp: ts,
+        name: guest,
+        phone: String(r[2] || "").replace(/^'/, ""),
+        product: String(r[3] || ""),
+        itemizedPrices: rawBreakdown,
+        quantity: Number(r[5]) || 0,
+        totalAmount: Number(r[6]) || 0,
+        paymentMode: String(r[7] || "UPI"),
+        receiptStatus: recStatus,
+        receiptSent: recStatus.toLowerCase().indexOf("sent") === 0,
+        email: String(r[9] || ""),
+        staffName: String(r[10] || ""),
+        staffMobile: String(r[11] || "").replace(/^'/, ""),
+        items: hydratedItems
+      });
+    }
+  }
+
+  // 6. Audit Log
+  var audSheet = ss.getSheetByName("Audit Log");
+  if (audSheet && audSheet.getLastRow() >= 2) {
+    var aRows = audSheet.getRange(2, 1, audSheet.getLastRow() - 1, 7).getValues();
+    for (var aIdx = aRows.length - 1; aIdx >= 0; aIdx--) {
+      var ar = aRows[aIdx];
+      if (!ar[0] && !ar[1]) continue;
+      var aTs = (ar[0] instanceof Date) ? ar[0].toLocaleString("en-IN") : String(ar[0]);
+      out.auditLog.push({
+        timestamp: aTs,
+        staffName: String(ar[1] || ""),
+        staffMobile: String(ar[2] || "").replace(/^'/, ""),
+        staffRole: String(ar[3] || ""),
+        auditAction: String(ar[4] || ""),
+        details: String(ar[5] || ""),
+        ref: String(ar[6] || "")
+      });
+    }
+  }
+
   return ContentService.createTextOutput(JSON.stringify(out))
     .setMimeType(ContentService.MimeType.JSON);
 }
 
 function doPost(e) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var data = JSON.parse(e.postData.contents);
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var data = JSON.parse(e.postData.contents);
 
-  // 1. Sync Staff Users tab
-  if (data.action === "sync_staff" && data.staffList) {
-    var staffSheet = ss.getSheetByName("Staff Users") || ss.insertSheet("Staff Users");
-    staffSheet.clearContents();
-    staffSheet.appendRow(["Staff Name", "Mobile Number", "Role", "Status", "Can Override Price", "Can View Tally", "Can Export CSV", "Password", "Can Edit Stock"]);
-    data.staffList.forEach(function(s) {
-      staffSheet.appendRow([
-        s.name, "'" + String(s.mobile || "").replace(/^'+/, ""), s.role, s.status,
-        s.canOverridePrice ? "Yes" : "No",
-        s.canViewTally ? "Yes" : "No",
-        s.canExportCsv ? "Yes" : "No",
-        s.password,
-        s.canEditStock ? "Yes" : "No"
-      ]);
-    });
-    return ContentService.createTextOutput("STAFF_SYNCED");
-  }
-
-  // 1b. Sync Inventory Stock to Inventory Stock tab
-  if (data.action === "sync_stock" && data.catalog) {
-    var invSheet = ss.getSheetByName("Inventory Stock");
-    if (invSheet && invSheet.getLastRow() >= 7) {
-      for (var rowIdx = 7; rowIdx <= invSheet.getLastRow(); rowIdx++) {
-        var prodCell = String(invSheet.getRange(rowIdx, 2).getValue() || "").trim();
-        var brandCell = String(invSheet.getRange(rowIdx, 3).getValue() || "").trim();
-        if (!prodCell || prodCell.toLowerCase().indexOf("total") === 0) continue;
-        var matchItem = data.catalog.find(function(it) {
-          return String(it.name || "").trim() === prodCell && String(it.brand || "Menezes Alimento").trim() === brandCell;
-        });
-        if (matchItem && matchItem.openingStock !== undefined) {
-          invSheet.getRange(rowIdx, 4).setValue(Number(matchItem.openingStock));
-        }
-      }
-    }
-    return ContentService.createTextOutput("STOCK_SYNCED");
-  }
-
-  // 2. Append Audit Log entry
-  if (data.action === "audit_log") {
-    var auditSheet = ss.getSheetByName("Audit Log") || ss.insertSheet("Audit Log");
-    if (auditSheet.getLastRow() === 0) {
-      auditSheet.appendRow(["Timestamp", "Staff Name", "Staff Mobile", "Role", "Action", "Details", "Order / Receipt Ref"]);
-    }
-    auditSheet.appendRow([
-      data.timestamp || new Date().toLocaleString("en-IN"),
-      data.staffName || "",
-      data.staffMobile || "",
-      data.staffRole || "",
-      data.auditAction || "",
-      data.details || "",
-      data.ref || ""
-    ]);
-    return ContentService.createTextOutput("AUDIT_LOGGED");
-  }
-
-  // 3. Sync Admin Catalog (Arabian Tide Essentials, Menezes Alimento, RK Plated)
-  if (data.action === "sync_catalog" && data.catalog) {
-    var priceSheet = ss.getSheetByName("Product Price List");
-    var tallySheet = ss.getSheetByName("End-of-Day Tally");
-    if (priceSheet) {
-      var lastP = priceSheet.getLastRow();
-      if (lastP >= 8) priceSheet.getRange(8, 2, lastP - 7, 5).clearContent();
-      var seen = {};
-      var cleanCatalog = [];
-      data.catalog.forEach(function(item) {
-        var pName = String(item.name || "").trim();
-        var pBrand = String(item.brand || "Menezes Alimento").trim();
-        var key = pName.toLowerCase() + "||" + pBrand.toLowerCase();
-        if (pName && !seen[key]) {
-          seen[key] = true;
-          cleanCatalog.push({ name: pName, brand: pBrand, price: Number(item.price) || 0 });
-        }
-      });
-      cleanCatalog.forEach(function(item, idx) {
-        var rowNum = 8 + idx;
-        var prefix = item.brand === "Arabian Tide Essentials" ? "ATE-" : (item.brand === "RK Plated" ? "RKP-" : "MA-");
-        var sku = prefix + String(idx + 1).padStart(2, "0");
-        priceSheet.getRange(rowNum, 2, 1, 5).setValues([
-          [sku, item.name, item.brand, item.price, "Active"]
+    // 1. Sync Staff Users tab (10 columns)
+    if (data.action === "sync_staff" && data.staffList) {
+      var staffSheet = ss.getSheetByName("Staff Users") || ss.insertSheet("Staff Users");
+      staffSheet.clearContents();
+      staffSheet.appendRow(["Staff Name", "Mobile Number", "Role", "Status", "Can Override Price", "Can View Tally", "Can Export CSV", "Password", "Can Edit Stock", "Can Mark Delivered"]);
+      data.staffList.forEach(function(s) {
+        staffSheet.appendRow([
+          s.name, "'" + String(s.mobile || "").replace(/^'+/, ""), s.role, s.status,
+          s.canOverridePrice ? "Yes" : "No",
+          s.canViewTally ? "Yes" : "No",
+          s.canExportCsv ? "Yes" : "No",
+          s.password,
+          s.canEditStock ? "Yes" : "No",
+          (s.canMarkDelivered !== false) ? "Yes" : "No"
         ]);
       });
-      var totalRow = 8 + cleanCatalog.length;
-      if (cleanCatalog.length > 0) {
-        priceSheet.getRange(totalRow, 2, 1, 4).setValues([
-          ["Total Products", cleanCatalog.length, "Average Price", "=AVERAGE(E8:E" + (totalRow - 1) + ")"]
-        ]);
-      }
+      return ContentService.createTextOutput("STAFF_SYNCED");
     }
-    if (tallySheet) {
-      var startRow = 13;
-      var clearRows = Math.max(8, data.catalog.length + 2);
-      tallySheet.getRange(startRow, 2, clearRows, 6).clearContent();
-      var endProdRow = startRow + data.catalog.length - 1;
-      var totalTallyRow = endProdRow + 1;
-      data.catalog.forEach(function(item, idx) {
-        var r = startRow + idx;
-        tallySheet.getRange(r, 2, 1, 6).setValues([[
-          item.name,
-          item.brand || "Menezes Alimento",
-          item.price,
-          "=SUMIF('Itemized Sales'!$D:$D, B" + r + ", 'Itemized Sales'!$F:$F)",
-          "=SUMIF('Itemized Sales'!$D:$D, B" + r + ", 'Itemized Sales'!$G:$G)",
-          "=IFERROR(F" + r + "/$F$" + totalTallyRow + ", 0)"
-        ]]);
-      });
-      tallySheet.getRange(totalTallyRow, 2, 1, 6).setValues([[
-        "Total Product Sales",
-        "",
-        "",
-        "=SUM(E" + startRow + ":E" + endProdRow + ")",
-        "=SUM(F" + startRow + ":F" + endProdRow + ")",
-        "=SUM(G" + startRow + ":G" + endProdRow + ")"
-      ]]);
-    }
-    return ContentService.createTextOutput("CATALOG_SYNCED");
-  }
 
-  // 3b. Delete Day-Wise Data from Sales Log & Itemized Sales and log to Audit Log
-  if (data.action === "delete_day_data" && data.dateKey) {
-    var sheetsToClean = ["Sales Log", "Itemized Sales"];
-    var parts = String(data.dateKey).split("-");
-    var targetFormatted = parts.length === 3 ? (Number(parts[2]) + "/" + Number(parts[1]) + "/" + parts[0]) : data.dateKey;
-    sheetsToClean.forEach(function(shName) {
-      var sh = ss.getSheetByName(shName);
-      if (sh && sh.getLastRow() >= 2) {
-        var vals = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
-        for (var r = vals.length - 1; r >= 0; r--) {
-          var cellText = String(vals[r][0] || "");
-          if (cellText.indexOf(data.dateKey) !== -1 || cellText.indexOf(targetFormatted) !== -1) {
-            sh.deleteRow(r + 2);
+    // 1b. Sync Inventory Stock to Inventory Stock tab
+    if (data.action === "sync_stock" && data.catalog) {
+      var invSheet = ss.getSheetByName("Inventory Stock");
+      if (invSheet && invSheet.getLastRow() >= 7) {
+        for (var rowIdx = 7; rowIdx <= invSheet.getLastRow(); rowIdx++) {
+          var prodCell = String(invSheet.getRange(rowIdx, 2).getValue() || "").trim();
+          var brandCell = String(invSheet.getRange(rowIdx, 3).getValue() || "").trim();
+          if (!prodCell || prodCell.toLowerCase().indexOf("total") === 0) continue;
+          var matchItem = data.catalog.find(function(it) {
+            return String(it.name || "").trim() === prodCell && String(it.brand || "Menezes Alimento").trim() === brandCell;
+          });
+          if (matchItem && matchItem.openingStock !== undefined) {
+            invSheet.getRange(rowIdx, 4).setValue(Number(matchItem.openingStock));
           }
         }
       }
-    });
-    var auditClean = ss.getSheetByName("Audit Log");
-    if (auditClean) {
-      auditClean.appendRow([
-        new Date().toLocaleString("en-IN"),
-        data.staffName || "Super Admin",
-        data.staffMobile || "",
-        data.staffRole || "Super Admin",
-        "Deleted Day-Wise Data",
-        "Date: " + data.dateKey + " | Reason: " + (data.reason || ""),
-        "DAY-" + data.dateKey
-      ]);
+      return ContentService.createTextOutput("STOCK_SYNCED");
     }
-    return ContentService.createTextOutput("DAY_DATA_DELETED");
-  }
 
-  // 4. Update Receipt Sent Status in Sales Log
-  if (data.action === "update_receipt_status") {
-    var logSheet = ss.getSheetByName("Sales Log") || ss.getActiveSheet();
-    var lastRow = logSheet.getLastRow();
-    if (lastRow >= 2) {
-      var rows = logSheet.getRange(2, 1, lastRow - 1, 3).getValues();
-      for (var i = rows.length - 1; i >= 0; i--) {
-        if (String(rows[i][0]) === String(data.timestamp) && String(rows[i][1]) === String(data.name)) {
-          logSheet.getRange(i + 2, 9).setValue(data.receiptStatus || "Sent");
-          break;
+    // 2. Append Audit Log entry
+    if (data.action === "audit_log") {
+      var auditSheet = ss.getSheetByName("Audit Log") || ss.insertSheet("Audit Log");
+      if (auditSheet.getLastRow() === 0) {
+        auditSheet.appendRow(["Timestamp", "Staff Name", "Staff Mobile", "Role", "Action", "Details", "Order / Receipt Ref"]);
+      }
+      var safeStaffMob = data.staffMobile ? "'" + String(data.staffMobile).replace(/^'+/, "") : "";
+      auditSheet.appendRow([
+        data.timestamp || new Date().toLocaleString("en-IN"),
+        data.staffName || "",
+        safeStaffMob,
+        data.staffRole || "",
+        data.auditAction || "",
+        data.details || "",
+        data.ref || ""
+      ]);
+      return ContentService.createTextOutput("AUDIT_LOGGED");
+    }
+
+    // 3. Sync Admin Catalog
+    if (data.action === "sync_catalog" && data.catalog) {
+      var priceSheet = ss.getSheetByName("Product Price List");
+      var tallySheet = ss.getSheetByName("End-of-Day Tally");
+      if (priceSheet) {
+        var lastP = priceSheet.getLastRow();
+        if (lastP >= 8) priceSheet.getRange(8, 2, lastP - 7, 5).clearContent();
+        var seen = {};
+        var cleanCatalog = [];
+        data.catalog.forEach(function(item) {
+          var pName = String(item.name || "").trim();
+          var pBrand = String(item.brand || "Menezes Alimento").trim();
+          var key = pName.toLowerCase() + "||" + pBrand.toLowerCase();
+          if (pName && !seen[key]) {
+            seen[key] = true;
+            cleanCatalog.push({ name: pName, brand: pBrand, price: Number(item.price) || 0 });
+          }
+        });
+        cleanCatalog.forEach(function(item, idx) {
+          var rowNum = 8 + idx;
+          var prefix = item.brand === "Arabian Tide Essentials" ? "ATE-" : (item.brand === "RK Plated" ? "RKP-" : "MA-");
+          var sku = prefix + String(idx + 1).padStart(2, "0");
+          priceSheet.getRange(rowNum, 2, 1, 5).setValues([
+            [sku, item.name, item.brand, item.price, "Active"]
+          ]);
+        });
+        var totalRow = 8 + cleanCatalog.length;
+        if (cleanCatalog.length > 0) {
+          priceSheet.getRange(totalRow, 2, 1, 4).setValues([
+            ["Total Products", cleanCatalog.length, "Average Price", "=AVERAGE(E8:E" + (totalRow - 1) + ")"]
+          ]);
         }
       }
+      if (tallySheet) {
+        var startRow = 13;
+        var clearRows = Math.max(8, data.catalog.length + 2);
+        tallySheet.getRange(startRow, 2, clearRows, 6).clearContent();
+        var endProdRow = startRow + data.catalog.length - 1;
+        var totalTallyRow = endProdRow + 1;
+        data.catalog.forEach(function(item, idx) {
+          var r = startRow + idx;
+          tallySheet.getRange(r, 2, 1, 6).setValues([[
+            item.name,
+            item.brand || "Menezes Alimento",
+            item.price,
+            "=SUMIF('Itemized Sales'!$D:$D, B" + r + ", 'Itemized Sales'!$F:$F)",
+            "=SUMIF('Itemized Sales'!$D:$D, B" + r + ", 'Itemized Sales'!$G:$G)",
+            "=IFERROR(F" + r + "/$F$" + totalTallyRow + ", 0)"
+          ]]);
+        });
+        tallySheet.getRange(totalTallyRow, 2, 1, 6).setValues([[
+          "Total Product Sales",
+          "",
+          "",
+          "=SUM(E" + startRow + ":E" + endProdRow + ")",
+          "=SUM(F" + startRow + ":F" + endProdRow + ")",
+          "=SUM(G" + startRow + ":G" + endProdRow + ")"
+        ]]);
+      }
+      rebuildBrandDayWiseMIS(ss);
+      return ContentService.createTextOutput("CATALOG_SYNCED");
     }
-    return ContentService.createTextOutput("RECEIPT_STATUS_UPDATED");
-  }
 
-  // 5. Log New Guest Order to Sales Log + Itemized Sales + Audit Log
-  var logSheet = ss.getSheetByName("Sales Log") || ss.getActiveSheet();
-  var itemSheet = ss.getSheetByName("Itemized Sales");
+    // 3b. Delete Day-Wise Data from Sales Log & Itemized Sales and log to Audit Log
+    if (data.action === "delete_day_data" && data.dateKey) {
+      var sheetsToClean = ["Sales Log", "Itemized Sales"];
+      var parts = String(data.dateKey).split("-");
+      var targetFormatted = parts.length === 3 ? (Number(parts[2]) + "/" + Number(parts[1]) + "/" + parts[0]) : data.dateKey;
+      sheetsToClean.forEach(function(shName) {
+        var sh = ss.getSheetByName(shName);
+        if (sh && sh.getLastRow() >= 2) {
+          var vals = sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues();
+          for (var r = vals.length - 1; r >= 0; r--) {
+            var cellText = String(vals[r][0] || "");
+            if (cellText.indexOf(data.dateKey) !== -1 || cellText.indexOf(targetFormatted) !== -1) {
+              sh.deleteRow(r + 2);
+            }
+          }
+        }
+      });
+      var auditClean = ss.getSheetByName("Audit Log");
+      if (auditClean) {
+        var safeAdminMob = data.staffMobile ? "'" + String(data.staffMobile).replace(/^'+/, "") : "";
+        auditClean.appendRow([
+          new Date().toLocaleString("en-IN"),
+          data.staffName || "Super Admin",
+          safeAdminMob,
+          data.staffRole || "Super Admin",
+          "Deleted Day-Wise Data",
+          "Date: " + data.dateKey + " | Reason: " + (data.reason || ""),
+          "DAY-" + data.dateKey
+        ]);
+      }
+      rebuildBrandDayWiseMIS(ss);
+      return ContentService.createTextOutput("DAY_DATA_DELETED");
+    }
 
-  logSheet.appendRow([
-    data.timestamp,
-    data.name,
-    data.phone,
-    data.product,
-    data.itemizedPrices,
-    data.quantity,
-    data.totalAmount,
-    data.paymentMode,
-    data.receiptStatus || "Pending",
-    data.email || "",
-    data.staffName || "",
-    data.staffMobile || ""
-  ]);
+    // 4. Update Receipt Sent Status in Sales Log
+    if (data.action === "update_receipt_status") {
+      var logSheet = ss.getSheetByName("Sales Log") || ss.getActiveSheet();
+      var lastRow = logSheet.getLastRow();
+      if (lastRow >= 2) {
+        var rCols = Math.max(13, logSheet.getLastColumn());
+        var rows = logSheet.getRange(2, 1, lastRow - 1, rCols).getValues();
+        for (var i = rows.length - 1; i >= 0; i--) {
+          var rowTs = (rows[i][0] instanceof Date) ? rows[i][0].toLocaleString("en-IN") : String(rows[i][0]);
+          var rowOrd = String(rows[i][12] || "").trim();
+          var byOrd = data.orderNo && rowOrd && rowOrd === String(data.orderNo).trim();
+          var byLegacy = rowTs === String(data.timestamp) && String(rows[i][1]) === String(data.name);
+          if (byOrd || byLegacy) {
+            logSheet.getRange(i + 2, 9).setValue(data.receiptStatus || "Sent");
+            break;
+          }
+        }
+      }
+      return ContentService.createTextOutput("RECEIPT_STATUS_UPDATED");
+    }
 
-  if (itemSheet && data.items && data.items.length) {
-    data.items.forEach(function(item) {
-      itemSheet.appendRow([
-        data.timestamp,
-        data.name,
-        data.phone,
-        item.product,
-        item.unitPrice,
-        item.quantity,
-        item.lineTotal,
-        data.paymentMode
-      ]);
-    });
-  }
+    // 4b. Update Order Fulfillment Status (Order Placed -> Preparing -> Delivered)
+    if (data.action === "update_order_status") {
+      var oSheet = ss.getSheetByName("Sales Log") || ss.getActiveSheet();
+      if (oSheet.getLastRow() >= 1) {
+        var hdr13 = String(oSheet.getRange(1, 13).getValue() || "").trim();
+        if (!hdr13) {
+          oSheet.getRange(1, 13, 1, 4).setValues([["Order No", "Order Status", "Handed Over By", "Delivered At"]]);
+        }
+      }
+      var oLast = oSheet.getLastRow();
+      if (oLast >= 2) {
+        var oCols = Math.max(16, oSheet.getLastColumn());
+        var oRows = oSheet.getRange(2, 1, oLast - 1, oCols).getValues();
+        for (var oi = oRows.length - 1; oi >= 0; oi--) {
+          var oTs = (oRows[oi][0] instanceof Date) ? oRows[oi][0].toLocaleString("en-IN") : String(oRows[oi][0]);
+          var rowOrd = String(oRows[oi][12] || "").trim();
+          var matchOrder = data.orderNo && rowOrd && rowOrd === String(data.orderNo).trim();
+          var matchLegacy = oTs === String(data.timestamp) && String(oRows[oi][1]) === String(data.name);
+          if (matchOrder || matchLegacy) {
+            if (!rowOrd && data.orderNo) oSheet.getRange(oi + 2, 13).setValue(data.orderNo);
+            oSheet.getRange(oi + 2, 14).setValue(data.orderStatus || "Delivered");
+            if (data.handedOverBy) oSheet.getRange(oi + 2, 15).setValue(data.handedOverBy);
+            if (data.deliveredAt) oSheet.getRange(oi + 2, 16).setValue(data.deliveredAt);
+            break;
+          }
+        }
+      }
+      return ContentService.createTextOutput("ORDER_STATUS_UPDATED");
+    }
 
-  var audit = ss.getSheetByName("Audit Log");
-  if (audit) {
-    audit.appendRow([
+    // 5. Log New Guest Order to Sales Log + Itemized Sales + Audit Log + Brand Day-Wise MIS
+    var logSheet = ss.getSheetByName("Sales Log") || ss.getActiveSheet();
+    if (logSheet.getLastRow() >= 1) {
+      var h13 = String(logSheet.getRange(1, 13).getValue() || "").trim();
+      if (!h13) {
+        logSheet.getRange(1, 13, 1, 4).setValues([["Order No", "Order Status", "Handed Over By", "Delivered At"]]);
+      }
+    }
+    var itemSheet = ss.getSheetByName("Itemized Sales");
+    var safeGuestPhone = data.phone ? "'" + String(data.phone).replace(/^'+/, "") : "";
+    var safeOrderStaffMob = data.staffMobile ? "'" + String(data.staffMobile).replace(/^'+/, "") : "";
+
+    logSheet.appendRow([
       data.timestamp,
+      data.name,
+      safeGuestPhone,
+      data.product,
+      data.itemizedPrices,
+      data.quantity,
+      data.totalAmount,
+      data.paymentMode,
+      data.receiptStatus || "Pending",
+      data.email || "",
       data.staffName || "",
-      data.staffMobile || "",
-      data.staffRole || "",
-      "Order & Payment (" + data.paymentMode + ")",
-      "Guest: " + data.name + " | Total: ₹" + data.totalAmount + " | " + data.itemizedPrices,
-      data.receiptNo || ""
+      safeOrderStaffMob,
+      data.orderNo || "",
+      data.orderStatus || "Order Placed",
+      data.handedOverBy || "",
+      data.deliveredAt || ""
     ]);
-  }
 
-  return ContentService.createTextOutput("OK");
+    if (itemSheet && data.items && data.items.length) {
+      data.items.forEach(function(item) {
+        itemSheet.appendRow([
+          data.timestamp,
+          data.name,
+          safeGuestPhone,
+          item.product,
+          item.unitPrice,
+          item.quantity,
+          item.lineTotal,
+          data.paymentMode
+        ]);
+      });
+    }
+
+    var audit = ss.getSheetByName("Audit Log");
+    if (audit) {
+      audit.appendRow([
+        data.timestamp,
+        data.staffName || "",
+        safeOrderStaffMob,
+        data.staffRole || "",
+        "Order & Payment (" + data.paymentMode + ")",
+        "Guest: " + data.name + " | Total: ₹" + data.totalAmount + " | " + data.itemizedPrices,
+        data.orderNo || data.receiptNo || ""
+      ]);
+    }
+
+    rebuildBrandDayWiseMIS(ss);
+    return ContentService.createTextOutput("OK");
+  } finally {
+    lock.releaseLock();
+  }
 }</div>
       </details>
 
@@ -1790,6 +2159,85 @@ function doPost(e) {
     </div>
   </div>
 
+  <!-- PERSON 2 ORDER LOOKUP & LIVE HANDOVER MODAL (ALL LOGGED-IN STAFF CAN VIEW & UPDATE STATUS) -->
+  <div class="modal-backdrop" id="handoverModal">
+    <div class="modal-card">
+      <h2>Person 2 · Order Lookup &amp; Live Handover</h2>
+      <p>Search by unique <strong>Order Number</strong>, guest name, or mobile number. Every logged-in team member sees live status updates across devices.</p>
+
+      <div class="field" style="margin-bottom:8px;">
+        <input type="text" id="handoverSearchInput" placeholder="Search Order # (e.g., ORD-...), Guest Name, or Phone..." oninput="renderHandoverModalBody()" />
+      </div>
+
+      <div class="filter-chip-row" id="handoverFilterChips">
+        <button type="button" class="filter-chip active" data-filter="ALL" onclick="setHandoverFilter('ALL', this)">All Orders</button>
+        <button type="button" class="filter-chip" data-filter="Order Placed" onclick="setHandoverFilter('Order Placed', this)">Order Placed</button>
+        <button type="button" class="filter-chip" data-filter="Preparing" onclick="setHandoverFilter('Preparing', this)">Preparing</button>
+        <button type="button" class="filter-chip" data-filter="Delivered" onclick="setHandoverFilter('Delivered', this)">Delivered</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Order #</th>
+              <th>Invoice #</th>
+              <th>Guest</th>
+              <th>Phone</th>
+              <th>Items</th>
+              <th>Status</th>
+              <th>Handover Action</th>
+            </tr>
+          </thead>
+          <tbody id="handoverTableBody"></tbody>
+        </table>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="secondary-btn" onclick="manualRefreshAll()">Refresh Live Status</button>
+        <button type="button" class="primary-btn" onclick="closeModal('handoverModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DAY-WISE BRAND REVENUE MIS DASHBOARD (MANAGERS & SUPER ADMIN ONLY) -->
+  <div class="modal-backdrop" id="misModal">
+    <div class="modal-card">
+      <h2>Day-Wise Brand Revenue MIS Dashboard</h2>
+      <p>Executive day-by-day revenue breakdown across <strong>Arabian Tide Essentials</strong>, <strong>Menezes Alimento</strong>, and <strong>RK Plated</strong> (Managers &amp; Super Admin only).</p>
+
+      <div class="eod-grid" id="misOverallBrandCards"></div>
+
+      <div style="display:flex; gap:8px; align-items:center; margin:10px 0;">
+        <input type="date" id="misDateFilterInput" onchange="renderMisModalBody()" style="padding:8px 10px; font-size:13px; border-radius:10px;" />
+        <button type="button" class="secondary-btn" style="margin-top:0; width:auto; padding:8px 14px;" onclick="document.getElementById('misDateFilterInput').value=''; renderMisModalBody();">All Dates</button>
+        <button type="button" class="primary-btn" style="margin-top:0; width:auto; padding:8px 14px;" onclick="downloadMisCSV()">Export MIS (.CSV)</button>
+      </div>
+
+      <div class="section-subtitle">Day-Wise Revenue Matrix by Brand</div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Arabian Tide Essentials (₹)</th>
+              <th>Menezes Alimento (₹)</th>
+              <th>RK Plated (₹)</th>
+              <th>Total Units</th>
+              <th>Day Grand Total (₹)</th>
+            </tr>
+          </thead>
+          <tbody id="misDayBrandTableBody"></tbody>
+        </table>
+      </div>
+
+      <div class="modal-actions">
+        <button type="button" class="secondary-btn" onclick="manualRefreshAll()">Refresh Live MIS</button>
+        <button type="button" class="primary-btn" onclick="closeModal('misModal')">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- RECORDS / END-OF-DAY TALLY, AUDIT LOG, CONTACTS & RECEIPT RE-SHARE MODAL -->
   <div class="modal-backdrop" id="recordsModal">
     <div class="modal-card">
@@ -1806,12 +2254,13 @@ function doPost(e) {
         <table>
           <thead>
             <tr>
-              <th>Receipt #</th>
+              <th>Order # / Inv #</th>
               <th>Guest Name</th>
               <th>Contact</th>
               <th>Total (₹)</th>
               <th>Mode</th>
               <th>Taken By</th>
+              <th>Order Status</th>
               <th>Receipt</th>
               <th>Actions</th>
             </tr>
@@ -2033,8 +2482,10 @@ function doPost(e) {
       const isSuperAdmin = user.role === "Super Admin";
       const isManager = user.role === "Manager";
       const canSeeTally = isSuperAdmin || isManager || Boolean(user.canViewTally);
+      const canSeeMis = isSuperAdmin || isManager;
       document.getElementById("sessionUserLabel").textContent = `${user.name} (${user.role})`;
       document.getElementById("adminNavBtn").style.display = isSuperAdmin ? "inline" : "none";
+      document.getElementById("misNavBtn").style.display = canSeeMis ? "inline" : "none";
       document.getElementById("tallyNavBtn").style.display = canSeeTally ? "inline" : "none";
 
       const canOverride = isSuperAdmin || Boolean(user.canOverridePrice);
@@ -2095,16 +2546,55 @@ function doPost(e) {
       if (el) el.textContent = stateText || "";
     }
 
+    let isSyncingFromSheet = false;
+
+    function mergeRemoteOrders(remoteOrders) {
+      if (!Array.isArray(remoteOrders)) return;
+      const catalog = getCatalog();
+      const brandByProd = {};
+      catalog.forEach(c => {
+        if (c.name) brandByProd[String(c.name).trim().toLowerCase()] = c.brand || "Menezes Alimento";
+      });
+      const localOrders = getRecords();
+      const localUnsynced = localOrders.filter(o => !o.sheetSynced && !remoteOrders.some(r =>
+        (o.orderNo && r.orderNo && String(r.orderNo) === String(o.orderNo)) ||
+        (String(r.timestamp) === String(o.timestamp) && String(r.name) === String(o.name))
+      ));
+      const hydratedRemote = remoteOrders.map(r => {
+        const itemsWithBrand = Array.isArray(r.items) ? r.items.map(it => ({
+          ...it,
+          brand: it.brand || brandByProd[String(it.product || "").trim().toLowerCase()] || "Menezes Alimento"
+        })) : [];
+        return {
+          ...r,
+          items: itemsWithBrand,
+          waDigits: String(r.phone || "").replace(/\D/g, ""),
+          sheetSynced: true
+        };
+      });
+      saveRecords([...localUnsynced, ...hydratedRemote]);
+    }
+
+    function mergeRemoteAudits(remoteAudits) {
+      if (!Array.isArray(remoteAudits)) return;
+      const localAudits = getAuditLogs();
+      const seen = new Set(remoteAudits.map(a => `${a.timestamp}||${a.staffName}||${a.auditAction}||${a.ref}`));
+      const extraLocal = localAudits.filter(a => !seen.has(`${a.timestamp}||${a.staffName}||${a.auditAction}||${a.ref}`));
+      localStorage.setItem(AUDIT_KEY, JSON.stringify([...extraLocal, ...remoteAudits]));
+    }
+
     async function syncFromGoogleSheet() {
+      if (isSyncingFromSheet) return false;
       const settings = getSettings();
       const url = (settings.webhookUrl || "").trim();
       if (!url || !url.startsWith("http")) {
         updateCloudSyncBadge("Local mode");
         return false;
       }
+      isSyncingFromSheet = true;
       updateCloudSyncBadge("Syncing...");
       try {
-        const res = await fetch(url + (url.includes("?") ? "&" : "?") + "action=get_bootstrap", {
+        const res = await fetch(url + (url.includes("?") ? "&" : "?") + "action=get_bootstrap&_t=" + Date.now(), {
           method: "GET"
         });
         if (!res.ok) {
@@ -2128,14 +2618,61 @@ function doPost(e) {
           if (stockUpdated) saveOpeningStockMap(nextStock);
           saveCatalog(payload.catalog);
         }
+        if (payload && Array.isArray(payload.salesLog)) {
+          mergeRemoteOrders(payload.salesLog);
+        }
+        if (payload && Array.isArray(payload.auditLog)) {
+          mergeRemoteAudits(payload.auditLog);
+        }
         const t = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
-        updateCloudSyncBadge(`Sheet synced (${t})`);
+        updateCloudSyncBadge(`Live synced (${t})`);
         return true;
       } catch {
         updateCloudSyncBadge("Offline / Cached");
         return false;
+      } finally {
+        isSyncingFromSheet = false;
       }
     }
+
+    async function manualRefreshAll() {
+      const btn = document.getElementById("syncNowBtn");
+      if (btn) btn.textContent = "Syncing...";
+      await syncFromGoogleSheet();
+      if (btn) btn.textContent = "Sync Now";
+      if (document.getElementById("recordsModal").classList.contains("open")) {
+        renderRecordsModalBody();
+      }
+      if (document.getElementById("stockModal").classList.contains("open")) {
+        renderStockModalBody();
+      }
+      if (document.getElementById("handoverModal").classList.contains("open")) {
+        renderHandoverModalBody();
+      }
+      if (document.getElementById("misModal").classList.contains("open")) {
+        renderMisModalBody();
+      }
+    }
+
+    setInterval(() => {
+      if (getSessionUser() && !document.hidden) {
+        syncFromGoogleSheet().then(ok => {
+          if (!ok) return;
+          if (document.getElementById("recordsModal").classList.contains("open")) {
+            renderRecordsModalBody();
+          }
+          if (document.getElementById("stockModal").classList.contains("open")) {
+            renderStockModalBody();
+          }
+          if (document.getElementById("handoverModal").classList.contains("open")) {
+            renderHandoverModalBody();
+          }
+          if (document.getElementById("misModal").classList.contains("open")) {
+            renderMisModalBody();
+          }
+        });
+      }
+    }, 20000);
 
     async function handleLogin() {
       const rawMob = document.getElementById("loginMobile").value.trim();
@@ -2193,7 +2730,8 @@ function doPost(e) {
         canOverridePrice: matched.role === "Super Admin" || Boolean(matched.canOverridePrice),
         canViewTally: matched.role === "Super Admin" || matched.role === "Manager" || Boolean(matched.canViewTally),
         canExportCsv: matched.role === "Super Admin" || Boolean(matched.canExportCsv),
-        canEditStock: matched.role === "Super Admin" || Boolean(matched.canEditStock)
+        canEditStock: matched.role === "Super Admin" || Boolean(matched.canEditStock),
+        canMarkDelivered: matched.role === "Super Admin" || matched.role === "Manager" || (matched.canMarkDelivered !== false)
       };
       setSessionUser(sessionObj);
 
@@ -2295,12 +2833,21 @@ function doPost(e) {
       return { opening, sold, available: opening - sold };
     }
 
-    function openStockModal() {
+    async function openStockModal() {
       const user = getSessionUser();
       if (!user) {
         lockSession();
         return;
       }
+      document.getElementById("stockModal").classList.add("open");
+      renderStockModalBody();
+      await syncFromGoogleSheet();
+      renderStockModalBody();
+    }
+
+    function renderStockModalBody() {
+      const user = getSessionUser();
+      if (!user) return;
       const canEditStock = user.role === "Super Admin" || Boolean(user.canEditStock);
       const catalog = getCatalog();
       const openingMap = getOpeningStockMap();
@@ -2402,7 +2949,11 @@ function doPost(e) {
         payeeName: "Rebecca Pereira",
         useDynamicQr: false,
         qrSrc: DEFAULT_QR,
-        defaultReceiptNote: "Thank you for your order! Warm wishes from Menezes Alimento & Arabian Tide Essentials."
+        defaultReceiptNote: "Thank you for your order! Warm wishes from Menezes Alimento & Arabian Tide Essentials.",
+        enableHandoverFlow: true,
+        allowAllStaffDeliver: true,
+        requirePreparingBeforeDelivered: false,
+        workflowStages: "Order Placed -> Preparing -> Delivered"
       };
       try {
         const parsed = JSON.parse(localStorage.getItem(SETTINGS_KEY));
@@ -2764,9 +3315,16 @@ function doPost(e) {
       const records = getRecords();
       const existingRec = (editingRecordIndex !== null && records[editingRecordIndex]) ? records[editingRecordIndex] : null;
 
+      const uniqueOrderNo = existingRec && existingRec.orderNo
+        ? existingRec.orderNo
+        : generateUniqueOrderNumber(records);
       const entry = {
         action: "log_order",
-        receiptNo: existingRec ? existingRec.receiptNo : ("MA-" + String(Date.now()).slice(-5)),
+        orderNo: uniqueOrderNo,
+        receiptNo: existingRec ? existingRec.receiptNo : ("INV-" + String(Date.now()).slice(-5)),
+        orderStatus: existingRec && existingRec.orderStatus ? existingRec.orderStatus : "Order Placed",
+        handedOverBy: existingRec && existingRec.handedOverBy ? existingRec.handedOverBy : "",
+        deliveredAt: existingRec && existingRec.deliveredAt ? existingRec.deliveredAt : "",
         timestamp: existingRec ? existingRec.timestamp : new Date().toLocaleString("en-IN"),
         name,
         phone: phoneInfo.formatted,
@@ -3013,7 +3571,13 @@ function doPost(e) {
         ? `<div class="summary-row"><span class="summary-label">Logged By</span><span class="summary-val">${escapeHtml(entry.staffName)}</span></div>`
         : "";
 
+      const ordNumDisplay = entry.orderNo || entry.receiptNo || "—";
+      const invNumDisplay = entry.receiptNo || "—";
+      const statusDisplay = entry.orderStatus || "Order Placed";
       document.getElementById("summaryBox").innerHTML = `
+        <div class="summary-row"><span class="summary-label">Order No.</span><span class="summary-val">${escapeHtml(ordNumDisplay)}</span></div>
+        <div class="summary-row"><span class="summary-label">Invoice No. &amp; Date</span><span class="summary-val">${escapeHtml(invNumDisplay)} · ${escapeHtml(entry.timestamp)}</span></div>
+        <div class="summary-row"><span class="summary-label">Order Status</span><span class="summary-val">${renderStatusBadgeHtml(statusDisplay)}</span></div>
         <div class="summary-row"><span class="summary-label">Guest</span><span class="summary-val">${escapeHtml(entry.name)}</span></div>
         <div class="summary-row"><span class="summary-label">Contact</span><span class="summary-val">${escapeHtml(entry.phone)}</span></div>
         ${emailRow}
@@ -3134,21 +3698,27 @@ function doPost(e) {
       ctx.font = "bold 29px Cambria";
       ctx.fillText(isDuplicateCopy ? "ORDER RECEIPT (DUPLICATE)" : "ORDER RECEIPT", W / 2, 204);
 
-      let y = 310;
+      let y = 306;
       ctx.textAlign = "left";
       ctx.fillStyle = "#55655d";
-      ctx.font = "600 18px Cambria";
-      ctx.fillText("RECEIPT NO", 76, y);
+      ctx.font = "600 17px Cambria";
+      ctx.fillText("ORDER NO.", 76, y);
+      ctx.textAlign = "center";
+      ctx.fillText("INVOICE NO.", W / 2, y);
       ctx.textAlign = "right";
       ctx.fillText("DATE & TIME", W - 76, y);
 
-      y += 30;
+      y += 28;
       ctx.textAlign = "left";
+      ctx.fillStyle = "#14452f";
+      ctx.font = "bold 21px Cambria";
+      ctx.fillText(entry.orderNo || "ORD-0001", 76, y);
+      ctx.textAlign = "center";
       ctx.fillStyle = "#16231d";
-      ctx.font = "bold 22px Cambria";
-      ctx.fillText(entry.receiptNo || "MA-001", 76, y);
+      ctx.font = "bold 20px Cambria";
+      ctx.fillText(entry.receiptNo || "INV-0001", W / 2, y);
       ctx.textAlign = "right";
-      ctx.font = "600 20px Cambria";
+      ctx.font = "600 18px Cambria";
       ctx.fillText(entry.timestamp, W - 76, y);
 
       y += 38;
@@ -3282,7 +3852,8 @@ function doPost(e) {
       const headerTag = isDuplicateCopy ? "*ARABIAN TIDE ESSENTIALS · DUPLICATE INVOICE*" : "*ARABIAN TIDE ESSENTIALS · INVOICE RECEIPT*";
       let msg = `${headerTag}\n_Curated by Menezes Alimento_\n\n`;
       msg += `Warm greetings *${entry.name}*, thank you for choosing us!\n`;
-      msg += `*Invoice:* ${entry.receiptNo} · *Date:* ${entry.timestamp}\n\n`;
+      msg += `*Order No:* ${entry.orderNo || "—"} · *Invoice:* ${entry.receiptNo} · *Date:* ${entry.timestamp}\n`;
+      msg += `*Status:* ${entry.orderStatus || "Order Placed"}\n\n`;
       msg += `*Itemized Order:*\n${itemLines}\n\n`;
       msg += `*Total Settled:* ${formatINR(entry.totalAmount)} via *${entry.paymentMode}*\n`;
       if (customNote) {
@@ -3335,6 +3906,7 @@ function doPost(e) {
             headers: { "Content-Type": "text/plain;charset=utf-8" },
             body: JSON.stringify({
               action: "update_receipt_status",
+              orderNo: activeOrderEntry.orderNo || "",
               timestamp: activeOrderEntry.timestamp,
               name: activeOrderEntry.name,
               receiptStatus: activeOrderEntry.receiptStatus
@@ -3439,7 +4011,7 @@ function doPost(e) {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
-    function addStaffEditorRow(name, mobile, password, role, status, canOverridePrice, canViewTally, canExportCsv, canEditStock) {
+    function addStaffEditorRow(name, mobile, password, role, status, canOverridePrice, canViewTally, canExportCsv, canEditStock, canMarkDelivered = true) {
       const container = document.getElementById("staffEditorRows");
       const row = document.createElement("div");
       row.className = "staff-card-row";
@@ -3467,6 +4039,7 @@ function doPost(e) {
           <label><input type="checkbox" class="st-tally" ${canViewTally ? "checked" : ""} /> View Tally</label>
           <label><input type="checkbox" class="st-export" ${canExportCsv ? "checked" : ""} /> Export CSV</label>
           <label><input type="checkbox" class="st-stock" ${canEditStock ? "checked" : ""} /> Edit Stock</label>
+          <label><input type="checkbox" class="st-deliver" ${canMarkDelivered !== false ? "checked" : ""} /> Mark Delivered</label>
         </div>
       `;
       container.appendChild(row);
@@ -3505,7 +4078,7 @@ function doPost(e) {
       staffContainer.innerHTML = "";
       staffList.forEach(st => addStaffEditorRow(
         st.name, st.mobile, st.password, st.role, st.status,
-        st.canOverridePrice, st.canViewTally, st.canExportCsv, st.canEditStock
+        st.canOverridePrice, st.canViewTally, st.canExportCsv, st.canEditStock, st.canMarkDelivered !== false
       ));
 
       const catContainer = document.getElementById("catalogEditorRows");
@@ -3513,6 +4086,10 @@ function doPost(e) {
       catalog.forEach(item => addCatalogEditorRow(item.name, item.brand || "Menezes Alimento", item.price));
 
       document.getElementById("catalogSyncStatus").textContent = "";
+      document.getElementById("enableHandoverFlowToggle").checked = s.enableHandoverFlow !== false;
+      document.getElementById("allowAllStaffDeliverToggle").checked = s.allowAllStaffDeliver !== false;
+      document.getElementById("requirePreparingBeforeDeliveredToggle").checked = Boolean(s.requirePreparingBeforeDelivered);
+      document.getElementById("workflowStagesInput").value = s.workflowStages || "Order Placed -> Preparing -> Delivered";
       document.getElementById("defaultReceiptNoteInput").value = s.defaultReceiptNote || "";
       document.getElementById("sheetWebhookInput").value = s.webhookUrl || "";
       document.getElementById("upiHandleInput").value = s.upiHandle || "beckypereira3@okhdfcbank";
@@ -3540,11 +4117,12 @@ function doPost(e) {
         const canViewTally = card.querySelector(".st-tally").checked;
         const canExportCsv = card.querySelector(".st-export").checked;
         const canEditStock = card.querySelector(".st-stock") ? card.querySelector(".st-stock").checked : false;
+        const canMarkDelivered = card.querySelector(".st-deliver") ? card.querySelector(".st-deliver").checked : true;
 
         if (name && normalizeMobileDigits(mobile).length >= 7 && password) {
           nextStaff.push({
             name, mobile, password, role, status,
-            canOverridePrice, canViewTally, canExportCsv, canEditStock
+            canOverridePrice, canViewTally, canExportCsv, canEditStock, canMarkDelivered
           });
         }
       });
@@ -3571,7 +4149,12 @@ function doPost(e) {
 
       const qrRaw = document.getElementById("qrUrlInput").value.trim();
       const webhookUrl = document.getElementById("sheetWebhookInput").value.trim();
+      const prevSettings = getSettings();
       const next = {
+        enableHandoverFlow: document.getElementById("enableHandoverFlowToggle").checked,
+        allowAllStaffDeliver: document.getElementById("allowAllStaffDeliverToggle").checked,
+        requirePreparingBeforeDelivered: document.getElementById("requirePreparingBeforeDeliveredToggle").checked,
+        workflowStages: (document.getElementById("workflowStagesInput").value || "").trim() || "Order Placed -> Preparing -> Delivered",
         defaultReceiptNote: document.getElementById("defaultReceiptNoteInput").value.trim(),
         webhookUrl,
         upiHandle: document.getElementById("upiHandleInput").value.trim() || "beckypereira3@okhdfcbank",
@@ -3622,12 +4205,345 @@ function doPost(e) {
       }
     }
 
-    function openRecordsModal() {
+    async function openRecordsModal() {
       const user = getSessionUser();
       if (!user || (user.role !== "Super Admin" && !user.canViewTally)) {
         alert("Tally access is restricted for your account.");
         return;
       }
+      document.getElementById("recordsModal").classList.add("open");
+      renderRecordsModalBody();
+      await syncFromGoogleSheet();
+      renderRecordsModalBody();
+    }
+
+    function generateUniqueOrderNumber(existingRecords) {
+      const user = getSessionUser();
+      const initials = (user && user.name)
+        ? user.name.trim().split(/\s+/).map(w => w[0]).join("").toUpperCase().slice(0, 2)
+        : "MA";
+      const used = new Set(
+        (existingRecords || []).map(r => String(r.orderNo || "").trim()).filter(Boolean)
+      );
+      let candidate = "";
+      let attempts = 0;
+      do {
+        const timePart = Date.now().toString(36).toUpperCase().slice(-4);
+        const randHex = Math.floor(0x100 + Math.random() * 0xEFF).toString(16).toUpperCase();
+        candidate = `ORD-${initials}-${timePart}${randHex}`;
+        attempts++;
+      } while (used.has(candidate) && attempts < 50);
+      if (used.has(candidate)) {
+        candidate = `ORD-${initials}-${Date.now().toString(36).toUpperCase()}`;
+      }
+      return candidate;
+    }
+
+    function canUserMarkDelivered(user, settings) {
+      if (!user) return false;
+      if (user.role === "Super Admin" || user.role === "Manager") return true;
+      if (settings && settings.allowAllStaffDeliver === false) return false;
+      const latestStaff = getStaffUsers().find(s => normalizeMobileDigits(s.mobile) === normalizeMobileDigits(user.mobile));
+      if (latestStaff && latestStaff.canMarkDelivered === false) return false;
+      return user.canMarkDelivered !== false;
+    }
+
+    function renderStatusBadgeHtml(status) {
+      const st = String(status || "Order Placed");
+      if (st === "Delivered") return '<span class="status-delivered">✓ Delivered</span>';
+      if (st === "Preparing") return '<span class="status-preparing">⏳ Preparing</span>';
+      return '<span class="status-placed">• Order Placed</span>';
+    }
+
+    let activeHandoverFilter = "ALL";
+
+    function setHandoverFilter(filterKey, btnEl) {
+      activeHandoverFilter = filterKey;
+      document.querySelectorAll("#handoverFilterChips .filter-chip").forEach(c => {
+        c.classList.toggle("active", c === btnEl);
+      });
+      renderHandoverModalBody();
+    }
+
+    async function openHandoverModal() {
+      const user = getSessionUser();
+      if (!user) {
+        lockSession();
+        return;
+      }
+      document.getElementById("handoverModal").classList.add("open");
+      renderHandoverModalBody();
+      await syncFromGoogleSheet();
+      renderHandoverModalBody();
+    }
+
+    async function updateOrderFulfillmentStatus(orderNo, timestamp, guestName, nextStatus) {
+      const user = getSessionUser();
+      if (!user) {
+        lockSession();
+        return;
+      }
+      const settings = getSettings();
+      const records = getRecords();
+      const idx = records.findIndex(r =>
+        (orderNo && String(r.orderNo || "").trim() === String(orderNo).trim()) ||
+        (String(r.timestamp) === String(timestamp) && String(r.name) === String(guestName))
+      );
+      if (idx === -1) return;
+
+      const currentStatus = records[idx].orderStatus || "Order Placed";
+      if (nextStatus === "Delivered" && !canUserMarkDelivered(user, settings)) {
+        alert("Your account is not permitted to mark orders Delivered. Contact Super Admin.");
+        return;
+      }
+      if (nextStatus === "Delivered" && settings.requirePreparingBeforeDelivered && currentStatus === "Order Placed") {
+        alert('Super Admin setting requires moving the order to "Preparing" before marking "Delivered".');
+        return;
+      }
+
+      const nowTime = new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+      records[idx].orderStatus = nextStatus;
+      if (nextStatus === "Delivered") {
+        records[idx].handedOverBy = user.name;
+        records[idx].deliveredAt = nowTime;
+      }
+      saveRecords(records);
+
+      if (activeOrderEntry && (
+        (orderNo && activeOrderEntry.orderNo === orderNo) ||
+        (activeOrderEntry.timestamp === timestamp && activeOrderEntry.name === guestName)
+      )) {
+        activeOrderEntry = { ...records[idx] };
+        renderSummary(activeOrderEntry);
+        refreshReceiptCard();
+      }
+
+      recordAudit(
+        `Order Status → ${nextStatus}`,
+        `Order ${records[idx].orderNo || ""} for ${records[idx].name} set to ${nextStatus} by ${user.name}`,
+        records[idx].orderNo || records[idx].receiptNo || ""
+      );
+
+      if (settings.webhookUrl && settings.webhookUrl.startsWith("http")) {
+        try {
+          await fetch(settings.webhookUrl, {
+            method: "POST",
+            mode: "no-cors",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify({
+              action: "update_order_status",
+              orderNo: records[idx].orderNo || "",
+              timestamp: records[idx].timestamp,
+              name: records[idx].name,
+              orderStatus: nextStatus,
+              handedOverBy: records[idx].handedOverBy || "",
+              deliveredAt: records[idx].deliveredAt || ""
+            })
+          });
+        } catch {}
+      }
+
+      renderHandoverModalBody();
+      if (document.getElementById("recordsModal").classList.contains("open")) {
+        renderRecordsModalBody();
+      }
+    }
+
+    function handleHandoverBtnClick(btn) {
+      if (!btn) return;
+      updateOrderFulfillmentStatus(
+        btn.getAttribute("data-ord") || "",
+        btn.getAttribute("data-ts") || "",
+        btn.getAttribute("data-guest") || "",
+        btn.getAttribute("data-next") || "Delivered"
+      );
+    }
+
+    function renderHandoverModalBody() {
+      const tbody = document.getElementById("handoverTableBody");
+      if (!tbody) return;
+      const q = (document.getElementById("handoverSearchInput")?.value || "").trim().toLowerCase();
+      const settings = getSettings();
+      const records = getRecords();
+
+      const filtered = records.filter(r => {
+        const st = r.orderStatus || "Order Placed";
+        if (activeHandoverFilter !== "ALL" && st !== activeHandoverFilter) return false;
+        if (!q) return true;
+        return (
+          String(r.orderNo || "").toLowerCase().includes(q) ||
+          String(r.receiptNo || "").toLowerCase().includes(q) ||
+          String(r.name || "").toLowerCase().includes(q) ||
+          String(r.phone || "").toLowerCase().includes(q) ||
+          String(r.product || "").toLowerCase().includes(q)
+        );
+      });
+
+      if (!filtered.length) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#666;">No matching orders found</td></tr>';
+        return;
+      }
+
+      tbody.innerHTML = filtered.map(r => {
+        const st = r.orderStatus || "Order Placed";
+        const oNo = r.orderNo || "—";
+        const iNo = r.receiptNo || "—";
+        const tsEsc = escapeHtml(r.timestamp);
+        const nameEsc = escapeHtml(r.name);
+        const oNoEsc = escapeHtml(oNo);
+
+        let actionBtns = "";
+        if (st === "Delivered") {
+          const who = r.handedOverBy ? ` by ${escapeHtml(r.handedOverBy)}` : "";
+          const at = r.deliveredAt ? ` @ ${escapeHtml(r.deliveredAt)}` : "";
+          actionBtns = `<span style="font-size:11px; color:var(--muted);">Handed over${who}${at}</span>`;
+        } else {
+          const prepBtn = st === "Order Placed"
+            ? `<button type="button" class="tally-action-btn prep" data-ord="${oNoEsc}" data-ts="${tsEsc}" data-guest="${nameEsc}" data-next="Preparing" onclick="handleHandoverBtnClick(this)">Preparing</button>`
+            : "";
+          const curUser = getSessionUser();
+          const hasDeliverPerm = canUserMarkDelivered(curUser, settings);
+          const canDirectDeliver = hasDeliverPerm && !(settings.requirePreparingBeforeDelivered && st === "Order Placed");
+          const deliverBtn = canDirectDeliver
+            ? `<button type="button" class="tally-action-btn deliver" data-ord="${oNoEsc}" data-ts="${tsEsc}" data-guest="${nameEsc}" data-next="Delivered" onclick="handleHandoverBtnClick(this)">Mark Delivered</button>`
+            : "";
+          actionBtns = `<div class="action-group">${prepBtn}${deliverBtn}</div>`;
+        }
+
+        return `
+          <tr>
+            <td><strong>${oNoEsc}</strong></td>
+            <td>${escapeHtml(iNo)}</td>
+            <td><strong>${nameEsc}</strong></td>
+            <td>${escapeHtml(r.phone)}</td>
+            <td>${escapeHtml(r.product)}</td>
+            <td>${renderStatusBadgeHtml(st)}</td>
+            <td>${actionBtns}</td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    async function openMisModal() {
+      const user = getSessionUser();
+      if (!user || (user.role !== "Super Admin" && user.role !== "Manager")) {
+        alert("Day-Wise Brand MIS Dashboard is restricted to Managers & Super Admin.");
+        return;
+      }
+      document.getElementById("misModal").classList.add("open");
+      renderMisModalBody();
+      await syncFromGoogleSheet();
+      renderMisModalBody();
+    }
+
+    function computeBrandDayWiseMisRows() {
+      const records = getRecords();
+      const dayMap = {};
+      const grand = { ate: 0, ma: 0, rkp: 0, units: 0, total: 0 };
+
+      records.forEach(r => {
+        const dKey = extractDateKeyFromTimestamp(r.timestamp) || "Unknown";
+        if (!dayMap[dKey]) {
+          dayMap[dKey] = { date: dKey, ate: 0, ma: 0, rkp: 0, units: 0, total: 0 };
+        }
+        const row = dayMap[dKey];
+        const items = (r.items && r.items.length)
+          ? r.items
+          : [{ product: r.product, brand: r.brand || "Menezes Alimento", quantity: r.quantity || 1, lineTotal: Number(r.totalAmount) || 0 }];
+
+        items.forEach(it => {
+          const b = it.brand || "Menezes Alimento";
+          const q = Number(it.quantity) || 0;
+          const amt = Number(it.lineTotal) || 0;
+          row.units += q;
+          row.total += amt;
+          grand.units += q;
+          grand.total += amt;
+          if (b === "Arabian Tide Essentials") { row.ate += amt; grand.ate += amt; }
+          else if (b === "RK Plated") { row.rkp += amt; grand.rkp += amt; }
+          else { row.ma += amt; grand.ma += amt; }
+        });
+      });
+
+      const rows = Object.values(dayMap).sort((a, b) => b.date.localeCompare(a.date));
+      return { rows, grand };
+    }
+
+    function renderMisModalBody() {
+      const user = getSessionUser();
+      if (!user || (user.role !== "Super Admin" && user.role !== "Manager")) return;
+      const filterDate = (document.getElementById("misDateFilterInput")?.value || "").trim();
+      const { rows, grand } = computeBrandDayWiseMisRows();
+      const visibleRows = filterDate ? rows.filter(r => r.date === filterDate) : rows;
+
+      const cardsEl = document.getElementById("misOverallBrandCards");
+      if (cardsEl) {
+        cardsEl.innerHTML = `
+          <div class="eod-card"><small>Arabian Tide Essentials</small><strong>${formatINR(grand.ate)}</strong></div>
+          <div class="eod-card"><small>Menezes Alimento</small><strong>${formatINR(grand.ma)}</strong></div>
+          <div class="eod-card"><small>RK Plated</small><strong>${formatINR(grand.rkp)}</strong></div>
+        `;
+      }
+
+      const tbody = document.getElementById("misDayBrandTableBody");
+      if (!tbody) return;
+      if (!visibleRows.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:#666;">No revenue data recorded for selection</td></tr>';
+        return;
+      }
+
+      const bodyHtml = visibleRows.map(d => `
+        <tr>
+          <td><strong>${escapeHtml(d.date)}</strong></td>
+          <td>${formatINR(d.ate)}</td>
+          <td>${formatINR(d.ma)}</td>
+          <td>${formatINR(d.rkp)}</td>
+          <td>${d.units}</td>
+          <td><strong>${formatINR(d.total)}</strong></td>
+        </tr>
+      `).join("");
+
+      const subAte = visibleRows.reduce((s, x) => s + x.ate, 0);
+      const subMa = visibleRows.reduce((s, x) => s + x.ma, 0);
+      const subRkp = visibleRows.reduce((s, x) => s + x.rkp, 0);
+      const subUnits = visibleRows.reduce((s, x) => s + x.units, 0);
+      const subTotal = visibleRows.reduce((s, x) => s + x.total, 0);
+
+      tbody.innerHTML = bodyHtml + `
+        <tr style="background:var(--gold-light); font-weight:800;">
+          <td><strong>TOTAL</strong></td>
+          <td><strong>${formatINR(subAte)}</strong></td>
+          <td><strong>${formatINR(subMa)}</strong></td>
+          <td><strong>${formatINR(subRkp)}</strong></td>
+          <td><strong>${subUnits}</strong></td>
+          <td><strong>${formatINR(subTotal)}</strong></td>
+        </tr>
+      `;
+    }
+
+    function downloadMisCSV() {
+      const user = getSessionUser();
+      if (!user || (user.role !== "Super Admin" && user.role !== "Manager")) return;
+      const { rows, grand } = computeBrandDayWiseMisRows();
+      const headers = ["Date", "Arabian Tide Essentials (INR)", "Menezes Alimento (INR)", "RK Plated (INR)", "Total Units Sold", "Day Grand Total (INR)"];
+      const csvRows = rows.map(d => [d.date, d.ate, d.ma, d.rkp, d.units, d.total]);
+      csvRows.push(["GRAND TOTAL", grand.ate, grand.ma, grand.rkp, grand.units, grand.total]);
+      const csv = [headers, ...csvRows]
+        .map(r => r.map(c => '"' + String(c ?? "").replace(/"/g, '""') + '"').join(","))
+        .join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "menezes_alimento_daywise_brand_mis.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+      recordAudit("Exported Brand MIS CSV", `Downloaded Day-Wise Brand Revenue MIS (${rows.length} days)`, "MIS");
+    }
+
+    function renderRecordsModalBody() {
+      const user = getSessionUser();
+      if (!user) return;
       applyRolePermissionsToUI();
 
       const tbody = document.getElementById("recordsTableBody");
@@ -3696,7 +4612,7 @@ function doPost(e) {
       `;
 
       if (!records.length) {
-        guestLogBody.innerHTML = '<tr><td colspan="8" style="text-align:center;color:#666;">No orders saved yet</td></tr>';
+        guestLogBody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#666;">No orders saved yet</td></tr>';
       } else {
         guestLogBody.innerHTML = records.map((r, idx) => {
           const sent = Boolean(r.receiptSent);
@@ -3706,14 +4622,16 @@ function doPost(e) {
           const receiptBtn = sent
             ? `<button type="button" class="tally-action-btn dup" onclick="openReceiptFromTally(${idx}, true)">Duplicate</button>`
             : `<button type="button" class="tally-action-btn" onclick="openReceiptFromTally(${idx}, false)">Send Receipt</button>`;
+          const ordLabel = r.orderNo ? `${escapeHtml(r.orderNo)}<br><small style="color:var(--muted);">${escapeHtml(r.receiptNo || "")}</small>` : escapeHtml(r.receiptNo || ("#" + (records.length - idx)));
           return `
             <tr>
-              <td><strong>${escapeHtml(r.receiptNo || ("#" + (records.length - idx)))}</strong></td>
+              <td><strong>${ordLabel}</strong></td>
               <td><strong>${escapeHtml(r.name)}</strong></td>
               <td>${escapeHtml(r.phone)}</td>
               <td><strong>${formatINR(r.totalAmount)}</strong></td>
               <td>${escapeHtml(r.paymentMode || "UPI")}</td>
               <td>${escapeHtml(r.staffName || "—")}</td>
+              <td>${renderStatusBadgeHtml(r.orderStatus || "Order Placed")}</td>
               <td>${statusHtml}</td>
               <td>
                 <div class="action-group">
@@ -3795,7 +4713,7 @@ function doPost(e) {
         return;
       }
       const records = getRecords();
-      const headers = ["Receipt No", "Timestamp", "Guest Name", "Contact Number", "Email", "Brand", "Product", "Unit Price Sold (INR)", "Quantity", "Item Line Total (INR)", "Order Grand Total (INR)", "Payment Mode", "Receipt Status", "Staff Name", "Staff Mobile"];
+      const headers = ["Order No", "Invoice No", "Timestamp", "Guest Name", "Contact Number", "Email", "Brand", "Product", "Unit Price Sold (INR)", "Quantity", "Item Line Total (INR)", "Order Grand Total (INR)", "Payment Mode", "Order Status", "Handed Over By", "Delivered At", "Receipt Status", "Staff Name", "Staff Mobile"];
       const rows = [];
 
       records.forEach(r => {
@@ -3805,6 +4723,7 @@ function doPost(e) {
 
         items.forEach((it, idx) => {
           rows.push([
+            r.orderNo || "",
             r.receiptNo || "",
             r.timestamp,
             r.name,
@@ -3817,6 +4736,9 @@ function doPost(e) {
             it.lineTotal,
             idx === 0 ? (r.totalAmount || 0) : "",
             r.paymentMode,
+            idx === 0 ? (r.orderStatus || "Order Placed") : "",
+            idx === 0 ? (r.handedOverBy || "") : "",
+            idx === 0 ? (r.deliveredAt || "") : "",
             idx === 0 ? (r.receiptStatus || (r.receiptSent ? "Sent" : "Pending")) : "",
             idx === 0 ? (r.staffName || "") : "",
             idx === 0 ? (r.staffMobile || "") : ""
