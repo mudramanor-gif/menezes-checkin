@@ -39,10 +39,7 @@
       font-family: Cambria, Georgia, serif;
       font-size: 1rem;
       line-height: 1.48;
-      background:
-        radial-gradient(circle at 15% 10%, rgba(212, 175, 55, 0.09) 0%, transparent 45%),
-        radial-gradient(circle at 85% 90%, rgba(212, 175, 55, 0.07) 0%, transparent 50%),
-        #070807;
+      background: #070807;
       color: var(--ink);
       min-height: 100vh;
       padding: 14px;
@@ -887,7 +884,7 @@
       position: fixed;
       inset: 0;
       background: rgba(0, 0, 0, 0.78);
-      backdrop-filter: blur(4px);
+      
       z-index: 50;
       justify-content: center;
       align-items: center;
@@ -1777,7 +1774,7 @@
 
               <div class="field" style="margin-bottom:10px;">
                 <label for="receiptNoteInput" style="font-size:0.88rem;">Custom Note on Receipt (Optional)</label>
-                <input type="text" id="receiptNoteInput" placeholder="e.g., Thank you & Merry Christmas! Warm wishes from Menezes Alimento." oninput="refreshReceiptCard()" />
+                <input type="text" id="receiptNoteInput" placeholder="e.g., Thank you & Merry Christmas! Warm wishes from Menezes Alimento." oninput="debouncedRefreshReceipt()" />
               </div>
 
               <div class="receipt-preview-wrap">
@@ -1811,7 +1808,7 @@
         </p>
 
         <div class="field" style="margin-bottom:8px;">
-          <input type="text" id="handoverSearchInput" placeholder="Search ATE-0001, Guest Name, or Phone..." oninput="renderHandoverScreen()" />
+          <input type="text" id="handoverSearchInput" placeholder="Search ATE-0001, Guest Name, or Phone..." oninput="debouncedRenderHandover()" />
         </div>
 
         <div class="filter-chip-row" id="handoverFilterChips">
@@ -2968,7 +2965,7 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
       </div>
 
       <div class="field" style="margin-bottom:10px;">
-        <input type="text" id="guestsDbSearchInput" placeholder="Search saved guests by name, mobile, email, or past product..." oninput="renderGuestsDbTable()" />
+        <input type="text" id="guestsDbSearchInput" placeholder="Search saved guests by name, mobile, email, or past product..." oninput="debouncedRenderGuestsDb()" />
       </div>
 
       <div class="table-wrap">
@@ -3243,6 +3240,20 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
     }
 
     let isSyncingFromSheet = false;
+    let lastUserActivityTs = Date.now();
+    ["keydown", "input", "pointerdown", "touchstart"].forEach(evt => {
+      document.addEventListener(evt, () => { lastUserActivityTs = Date.now(); }, { passive: true });
+    });
+
+    async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        return await fetch(url, { ...options, signal: ctrl.signal });
+      } finally {
+        clearTimeout(timer);
+      }
+    }
 
     function mergeRemoteOrders(remoteOrders) {
       if (!Array.isArray(remoteOrders)) return;
@@ -3290,9 +3301,9 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
       isSyncingFromSheet = true;
       updateCloudSyncBadge("Syncing...");
       try {
-        const res = await fetch(url + (url.includes("?") ? "&" : "?") + "action=get_bootstrap&_t=" + Date.now(), {
+        const res = await fetchWithTimeout(url + (url.includes("?") ? "&" : "?") + "action=get_bootstrap&_t=" + Date.now(), {
           method: "GET"
-        });
+        }, 9000);
         if (!res.ok) {
           updateCloudSyncBadge("Sheet sync paused");
           return false;
@@ -3351,7 +3362,8 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
     }
 
     setInterval(() => {
-      if (getSessionUser() && !document.hidden) {
+      const idleMs = Date.now() - lastUserActivityTs;
+      if (getSessionUser() && !document.hidden && !isSubmittingOrder && idleMs > 5000) {
         syncFromGoogleSheet().then(ok => {
           if (!ok) return;
           if (document.getElementById("recordsModal").classList.contains("open")) {
@@ -3368,7 +3380,7 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
           }
         });
       }
-    }, 20000);
+    }, 60000);
 
     async function handleLogin() {
       const rawMob = document.getElementById("loginMobile").value.trim();
@@ -3687,12 +3699,16 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
       }
     }
 
-    function saveRecords(records) {
+    function saveRecords(records, opts = {}) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
-      syncGuestsDbFromRecords(records);
       updateSavedCounter();
-      populateProductDropdown();
       updateActiveOrdersTabBadge();
+      if (!opts.skipDropdown) {
+        populateProductDropdown();
+      }
+      if (!opts.skipGuestSync) {
+        setTimeout(() => { syncGuestsDbFromRecords(records); }, 0);
+      }
     }
 
     function formatINR(num) {
@@ -4096,17 +4112,44 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
       document.getElementById("backEditBtn").style.display = "block";
       updateReceiptDeliveryBadge(entry);
 
+      // Render Payment QR & Receipt immediately without waiting on slow Google Sheet network calls
+      renderSummary(entry);
+      document.getElementById("upiSection").style.display = paymentMode === "UPI" ? "block" : "none";
+      document.getElementById("cashSection").style.display = paymentMode === "Cash" ? "block" : "none";
+      if (paymentMode === "UPI") {
+        applyQrSettings(entry.totalAmount);
+      }
+
+      const noteInput = document.getElementById("receiptNoteInput");
+      if (!noteInput.value.trim() && settings.defaultReceiptNote) {
+        noteInput.value = settings.defaultReceiptNote;
+      }
+
+      document.getElementById("handoverScreen").classList.remove("active");
+      document.getElementById("tabNewOrderBtn").classList.add("active");
+      document.getElementById("tabHandoverBtn").classList.remove("active");
+      document.getElementById("formScreen").classList.remove("active");
+      document.getElementById("paymentScreen").classList.add("active");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+
+      // Generate receipt card on next animation frame so screen transition is instantaneous
+      requestAnimationFrame(() => refreshReceiptCard());
+
+      isSubmittingOrder = false;
+      submitBtn.disabled = false;
+
+      // Sync to Google Sheet in background with a 10s timeout
       entry.orderIdPrefix = settings.orderIdPrefix || "ATE-";
       entry.orderIdDigits = Number(settings.orderIdDigits) || 4;
       if (settings.webhookUrl && settings.webhookUrl.startsWith("http")) {
         badge.className = "status-badge warn";
-        badge.textContent = "Assigning Order ID & Syncing...";
-        try {
-          const resp = await fetch(settings.webhookUrl, {
-            method: "POST",
-            headers: { "Content-Type": "text/plain;charset=utf-8" },
-            body: JSON.stringify(entry)
-          });
+        badge.textContent = "Syncing Order to Sheet...";
+        const targetIdx = editingRecordIndex;
+        fetchWithTimeout(settings.webhookUrl, {
+          method: "POST",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify(entry)
+        }, 10000).then(async (resp) => {
           if (resp && resp.ok) {
             const respText = await resp.text();
             try {
@@ -4120,41 +4163,25 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
             } catch {}
           }
           entry.sheetSynced = true;
-          records[editingRecordIndex] = entry;
-          saveRecords(records);
+          const latestRecs = getRecords();
+          if (targetIdx !== null && latestRecs[targetIdx]) {
+            latestRecs[targetIdx] = entry;
+            saveRecords(latestRecs, { skipDropdown: true, skipGuestSync: true });
+          }
+          if (activeOrderEntry === entry) {
+            renderSummary(entry);
+            requestAnimationFrame(() => refreshReceiptCard());
+          }
           badge.className = "status-badge";
           badge.textContent = `✓ Assigned ${entry.orderNo} & Synced`;
-        } catch {
+        }).catch(() => {
           badge.className = "status-badge warn";
-          badge.textContent = "✓ Saved to Device Backup (Will Sync Online)";
-        }
+          badge.textContent = "✓ Saved Locally (Will Sync Online)";
+        });
       } else {
         badge.className = "status-badge";
         badge.textContent = "✓ Saved to Device Backup";
       }
-
-      renderSummary(entry);
-      document.getElementById("upiSection").style.display = paymentMode === "UPI" ? "block" : "none";
-      document.getElementById("cashSection").style.display = paymentMode === "Cash" ? "block" : "none";
-      if (paymentMode === "UPI") {
-        applyQrSettings(entry.totalAmount);
-      }
-
-      const noteInput = document.getElementById("receiptNoteInput");
-      if (!noteInput.value.trim() && settings.defaultReceiptNote) {
-        noteInput.value = settings.defaultReceiptNote;
-      }
-      refreshReceiptCard();
-
-      document.getElementById("handoverScreen").classList.remove("active");
-      document.getElementById("tabNewOrderBtn").classList.add("active");
-      document.getElementById("tabHandoverBtn").classList.remove("active");
-      document.getElementById("formScreen").classList.remove("active");
-      document.getElementById("paymentScreen").classList.add("active");
-      window.scrollTo({ top: 0, behavior: "smooth" });
-
-      isSubmittingOrder = false;
-      submitBtn.disabled = false;
     }
 
     function openReceiptFromTally(index, asDuplicate) {
@@ -4354,6 +4381,22 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
       ctx.lineTo(x, y + r);
       ctx.quadraticCurveTo(x, y, x + r, y);
       ctx.closePath();
+    }
+
+    let _debounceReceiptTimer = null;
+    function debouncedRefreshReceipt() {
+      clearTimeout(_debounceReceiptTimer);
+      _debounceReceiptTimer = setTimeout(() => refreshReceiptCard(), 180);
+    }
+    let _debounceHandoverTimer = null;
+    function debouncedRenderHandover() {
+      clearTimeout(_debounceHandoverTimer);
+      _debounceHandoverTimer = setTimeout(() => renderHandoverScreen(), 140);
+    }
+    let _debounceGuestsDbTimer = null;
+    function debouncedRenderGuestsDb() {
+      clearTimeout(_debounceGuestsDbTimer);
+      _debounceGuestsDbTimer = setTimeout(() => renderGuestsDbTable(), 140);
     }
 
     function refreshReceiptCard() {
@@ -5789,7 +5832,7 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
     populateProductDropdown();
     renderCart();
     updateSavedCounter();
-    syncFromGoogleSheet();
+    if (getSessionUser()) { syncFromGoogleSheet(); }
 
     // =========================================================================
     // IN-HOUSE CREATIVE MENU DESIGNER STUDIO (SUPER ADMIN ONLY)
@@ -6475,8 +6518,62 @@ Explore our freshly curated selection! Reply here to place your order.`;
 
     function syncGuestsDbFromRecords(records) {
       if (!Array.isArray(records) || !records.length) return;
-      // Process oldest first so latest visit/name wins
-      [...records].reverse().forEach(r => upsertGuestIntoDb(r));
+      const db = getPersistentGuestsDb();
+      const indexByTail = new Map();
+      db.forEach((g, idx) => {
+        const gd = String(g.waDigits || g.phone || "").replace(/\D/g, "");
+        const gt = gd.length >= 10 ? gd.slice(-10) : gd;
+        if (gt) indexByTail.set(gt, idx);
+      });
+      let changed = false;
+      for (let i = records.length - 1; i >= 0; i--) {
+        const entry = records[i];
+        if (!entry || !entry.name) continue;
+        const digits = String(entry.waDigits || entry.phone || "").replace(/\D/g, "");
+        if (digits.length < 7) continue;
+        const tail10 = digits.length >= 10 ? digits.slice(-10) : digits;
+        const orderAmt = Number(entry.totalAmount) || 0;
+        const orderTs = String(entry.timestamp || "");
+        const orderKey = `${orderTs}||${orderAmt}`;
+        const existingIdx = indexByTail.get(tail10);
+        if (existingIdx === undefined) {
+          db.unshift({
+            name: String(entry.name).trim(),
+            phone: String(entry.phone || ("+" + digits)).trim(),
+            waDigits: digits,
+            email: String(entry.email || "").trim(),
+            orderCount: 1,
+            totalSpend: orderAmt,
+            lastVisit: orderTs,
+            lastProducts: String(entry.product || "").trim(),
+            seenOrderKeys: [orderKey]
+          });
+          // Rebuild map indices after unshift
+          indexByTail.clear();
+          db.forEach((g, idx) => {
+            const gd = String(g.waDigits || g.phone || "").replace(/\D/g, "");
+            const gt = gd.length >= 10 ? gd.slice(-10) : gd;
+            if (gt) indexByTail.set(gt, idx);
+          });
+          changed = true;
+        } else {
+          const existing = db[existingIdx];
+          const seen = Array.isArray(existing.seenOrderKeys) ? existing.seenOrderKeys : [];
+          if (!seen.includes(orderKey)) {
+            seen.push(orderKey);
+            existing.seenOrderKeys = seen;
+            existing.orderCount = (Number(existing.orderCount) || 0) + 1;
+            existing.totalSpend = (Number(existing.totalSpend) || 0) + orderAmt;
+            existing.name = String(entry.name).trim() || existing.name;
+            existing.phone = String(entry.phone || existing.phone).trim();
+            if (entry.email && String(entry.email).trim()) existing.email = String(entry.email).trim();
+            existing.lastVisit = orderTs;
+            if (entry.product) existing.lastProducts = String(entry.product).trim();
+            changed = true;
+          }
+        }
+      }
+      if (changed) savePersistentGuestsDb(db);
     }
 
     function checkReturningGuestSuggestion() {
