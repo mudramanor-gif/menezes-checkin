@@ -1961,13 +1961,21 @@
       </div>
 
       <div class="day-delete-box">
-        <strong style="font-size:0.94rem; color:var(--danger); display:block; margin-bottom:4px;">Day-Wise Test / Order Data Cleanup (Super Admin Only)</strong>
+        <strong style="font-size:0.94rem; color:var(--danger); display:block; margin-bottom:4px;">Date-Range Test / Order Data Cleanup (DD/MMM/YYYY · Super Admin Only)</strong>
         <p style="font-size:0.88rem; color:var(--muted); margin-bottom:8px;">
-          Deletes orders for a chosen date from local storage and syncs deletion to <strong>Sales Log</strong> &amp; <strong>Itemized Sales</strong> on Google Sheets, while recording an entry in <strong>Audit Log</strong>.
+          Select a <strong>Start Date</strong> and <strong>End Date</strong> from the calendar (for a single day, pick the same date in both). Deletes matching orders locally and in <strong>Sales Log</strong> &amp; <strong>Itemized Sales</strong> on Google Sheets, and logs to <strong>Audit Log</strong>.
         </p>
-        <div class="field" style="margin-bottom:8px;">
-          <label for="deleteTargetDateInput" style="font-size:0.88rem;">Select Date to Clear *</label>
-          <input type="date" id="deleteTargetDateInput" style="width:100%; padding:10px 12px; font-size:1rem; border:1.5px solid var(--border); border-radius:10px; font-family:inherit; background:#0e100f; color:var(--ink);" />
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
+          <div class="field" style="margin-bottom:0;">
+            <label for="deleteStartDateInput" style="font-size:0.88rem;">Start Date (Calendar) *</label>
+            <input type="date" id="deleteStartDateInput" onchange="syncDeleteDateRangePreview()" style="width:100%; padding:10px 12px; font-size:0.96rem; border:1.5px solid var(--border); border-radius:10px; font-family:inherit; background:#0e100f; color:var(--ink);" />
+            <div id="deleteStartDateFormatted" style="font-size:0.82rem; color:var(--gold-bright); margin-top:4px; font-weight:700;">Format: DD/MMM/YYYY</div>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label for="deleteEndDateInput" style="font-size:0.88rem;">End Date (Calendar) *</label>
+            <input type="date" id="deleteEndDateInput" onchange="syncDeleteDateRangePreview()" style="width:100%; padding:10px 12px; font-size:0.96rem; border:1.5px solid var(--border); border-radius:10px; font-family:inherit; background:#0e100f; color:var(--ink);" />
+            <div id="deleteEndDateFormatted" style="font-size:0.82rem; color:var(--gold-bright); margin-top:4px; font-weight:700;">Format: DD/MMM/YYYY</div>
+          </div>
         </div>
         <div class="field" style="margin-bottom:6px;">
           <label style="font-size:0.88rem;">Reason for Deletion (Preset + Custom Box) *</label>
@@ -2456,7 +2464,7 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
     function recordAudit(auditAction, details, ref) {
       const user = getSessionUser() || { name: "System", mobile: "", role: "System" };
       const entry = {
-        timestamp: new Date().toLocaleString("en-IN"),
+        timestamp: formatNowDDMMMYYYYTime(),
         staffName: user.name,
         staffMobile: user.mobile,
         staffRole: user.role,
@@ -2710,7 +2718,7 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
           }
         });
       }
-    }, 60000);
+    }, 180000);
 
     async function handleLogin() {
       const rawMob = document.getElementById("loginMobile").value.trim();
@@ -3410,7 +3418,7 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
         orderStatus: existingRec && existingRec.orderStatus ? existingRec.orderStatus : "Order Placed",
         handedOverBy: existingRec && existingRec.handedOverBy ? existingRec.handedOverBy : "",
         deliveredAt: existingRec && existingRec.deliveredAt ? existingRec.deliveredAt : "",
-        timestamp: existingRec ? existingRec.timestamp : new Date().toLocaleString("en-IN"),
+        timestamp: existingRec ? existingRec.timestamp : formatNowDDMMMYYYYTime(),
         name,
         phone: phoneInfo.formatted,
         waDigits: phoneInfo.waDigits,
@@ -4762,7 +4770,7 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
 
       const bodyHtml = visibleRows.map(d => `
         <tr>
-          <td><strong>${escapeHtml(d.date)}</strong></td>
+          <td><strong>${escapeHtml(isoToDDMMMYYYY(d.date))}</strong></td>
           <td>${formatINR(d.ate)}</td>
           <td>${formatINR(d.ma)}</td>
           <td>${formatINR(d.rkp)}</td>
@@ -5050,75 +5058,128 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
       });
     }
 
-    function extractDateKeyFromTimestamp(ts) {
-      if (!ts) return "";
-      const str = String(ts).trim();
-      // Direct YYYY-MM-DD prefix
-      const isoMatch = str.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
-      if (isoMatch) {
-        return `${isoMatch[1]}-${isoMatch[2].padStart(2, "0")}-${isoMatch[3].padStart(2, "0")}`;
+    const MONTHS_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+    function formatDateDDMMMYYYY(dateObj) {
+      if (!(dateObj instanceof Date) || isNaN(dateObj.getTime())) return "";
+      const dd = String(dateObj.getDate()).padStart(2, "0");
+      const mmm = MONTHS_SHORT[dateObj.getMonth()];
+      const yyyy = dateObj.getFullYear();
+      return `${dd}/${mmm}/${yyyy}`;
+    }
+
+    function formatNowDDMMMYYYYTime(dateObj = new Date()) {
+      const dStr = formatDateDDMMMYYYY(dateObj);
+      const tStr = dateObj.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true });
+      return `${dStr}, ${tStr}`;
+    }
+
+    function parseAnyDateToISO(raw) {
+      if (!raw) return "";
+      const s = String(raw).trim();
+      const isoM = s.match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/);
+      if (isoM) {
+        return `${isoM[1]}-${isoM[2].padStart(2, "0")}-${isoM[3].padStart(2, "0")}`;
       }
-      const datePart = str.split(",")[0].trim();
-      const parts = datePart.split(/[\/\-]/);
-      if (parts.length === 3) {
-        const n0 = parseInt(parts[0], 10);
-        const n1 = parseInt(parts[1], 10);
-        const p0 = String(n0).padStart(2, "0");
-        const p1 = String(n1).padStart(2, "0");
-        const p2 = parts[2].trim();
-        if (p2.length === 4) {
-          // Unambiguous MM/DD/YYYY (second number > 12 while first <= 12)
-          if (n0 <= 12 && n1 > 12) {
-            return `${p2}-${p0}-${p1}`;
-          }
-          // Default Indian locale DD/MM/YYYY
-          return `${p2}-${p1}-${p0}`;
+      const ddmmyyyy = s.match(/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})/);
+      if (ddmmyyyy) {
+        const a = parseInt(ddmmyyyy[1], 10);
+        const b = parseInt(ddmmyyyy[2], 10);
+        const yr = ddmmyyyy[3];
+        if (a <= 12 && b > 12) {
+          return `${yr}-${String(a).padStart(2, "0")}-${String(b).padStart(2, "0")}`;
+        }
+        return `${yr}-${String(b).padStart(2, "0")}-${String(a).padStart(2, "0")}`;
+      }
+      const ddMmmYyyy = s.match(/^(\d{1,2})[\s\/-]+([A-Za-z]{3})[\s\/-]+(\d{4})/);
+      if (ddMmmYyyy) {
+        const mIdx = MONTHS_SHORT.findIndex(m => m.toLowerCase() === ddMmmYyyy[2].toLowerCase());
+        if (mIdx >= 0) {
+          return `${ddMmmYyyy[3]}-${String(mIdx + 1).padStart(2, "0")}-${String(parseInt(ddMmmYyyy[1], 10)).padStart(2, "0")}`;
         }
       }
-      const parsed = new Date(str);
-      if (!isNaN(parsed.getTime())) {
-        const y = parsed.getFullYear();
-        const m = String(parsed.getMonth() + 1).padStart(2, "0");
-        const d = String(parsed.getDate()).padStart(2, "0");
-        return `${y}-${m}-${d}`;
+      const d = new Date(s);
+      if (!isNaN(d.getTime())) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
       }
       return "";
+    }
+
+    function isoToDDMMMYYYY(isoStr) {
+      if (!isoStr) return "";
+      const m = String(isoStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (!m) return String(isoStr);
+      const mIdx = parseInt(m[2], 10) - 1;
+      const mmm = MONTHS_SHORT[mIdx] || m[2];
+      return `${m[3]}/${mmm}/${m[1]}`;
+    }
+
+    function extractDateKeyFromTimestamp(ts) {
+      if (!ts) return "";
+      const datePart = String(ts).split(",")[0].trim();
+      return parseAnyDateToISO(datePart) || parseAnyDateToISO(ts);
+    }
+
+    function syncDeleteDateRangePreview() {
+      const sVal = (document.getElementById("deleteStartDateInput")?.value || "").trim();
+      const eVal = (document.getElementById("deleteEndDateInput")?.value || "").trim();
+      const sFmt = document.getElementById("deleteStartDateFormatted");
+      const eFmt = document.getElementById("deleteEndDateFormatted");
+      if (sFmt) sFmt.textContent = sVal ? `Selected: ${isoToDDMMMYYYY(sVal)}` : "Format: DD/MMM/YYYY";
+      if (eFmt) eFmt.textContent = eVal ? `Selected: ${isoToDDMMMYYYY(eVal)}` : "Format: DD/MMM/YYYY";
+    }
+
+    function isDateKeyInRange(dKey, startIso, endIso) {
+      if (!dKey || !startIso || !endIso) return false;
+      return dKey >= startIso && dKey <= endIso;
     }
 
     function promptDayWiseDelete() {
       const user = getSessionUser();
       if (!user || user.role !== "Super Admin") {
-        alert("Only Super Admin can delete day-wise data.");
+        alert("Only Super Admin can delete order data.");
         return;
       }
 
-      const dateVal = (document.getElementById("deleteTargetDateInput").value || "").trim();
-      const reasonVal = (document.getElementById("deleteReasonInput").value || "").trim();
+      const startIso = (document.getElementById("deleteStartDateInput")?.value || "").trim();
+      const endIso = (document.getElementById("deleteEndDateInput")?.value || "").trim();
+      const reasonVal = (document.getElementById("deleteReasonInput")?.value || "").trim();
 
-      if (!dateVal) {
-        alert("Please select a date to delete data for.");
+      if (!startIso || !endIso) {
+        alert("Please select both a Start Date and an End Date from the calendar.");
+        return;
+      }
+      if (startIso > endIso) {
+        alert("Start Date cannot be after End Date.");
         return;
       }
       if (!reasonVal) {
-        alert("Please select a preset or enter a reason why you want to delete this day's data.");
+        alert("Please select a preset or enter a reason why you want to delete these entries.");
         return;
       }
 
+      const startDisp = isoToDDMMMYYYY(startIso);
+      const endDisp = isoToDDMMMYYYY(endIso);
+      const rangeLabel = startIso === endIso ? startDisp : `${startDisp} to ${endDisp}`;
+
       const records = getRecords();
-      const matching = records.filter(r => extractDateKeyFromTimestamp(r.timestamp) === dateVal);
+      const matching = records.filter(r => isDateKeyInRange(extractDateKeyFromTimestamp(r.timestamp), startIso, endIso));
       const totalAmt = matching.reduce((s, r) => s + (Number(r.totalAmount) || 0), 0);
 
       pendingDayDelete = {
-        dateKey: dateVal,
+        startDate: startIso,
+        endDate: endIso,
+        dateKey: startIso,
+        rangeLabel,
         reason: reasonVal,
         matchCount: matching.length,
         totalAmt
       };
 
       document.getElementById("dayDeleteConfirmText").textContent =
-        `Do you really want to delete this day data (${dateVal})?`;
+        `Do you really want to delete entries for ${rangeLabel}?`;
       document.getElementById("dayDeleteConfirmMeta").innerHTML = `
-        <div class="summary-row"><span class="summary-label">Target Date</span><span class="summary-val">${escapeHtml(dateVal)}</span></div>
+        <div class="summary-row"><span class="summary-label">Date Range</span><span class="summary-val">${escapeHtml(rangeLabel)}</span></div>
         <div class="summary-row"><span class="summary-label">Local Orders Matched</span><span class="summary-val">${matching.length} order(s) (${formatINR(totalAmt)})</span></div>
         <div class="summary-row"><span class="summary-label">Reason</span><span class="summary-val">${escapeHtml(reasonVal)}</span></div>
         <div class="summary-row"><span class="summary-label">Sync Target</span><span class="summary-val">Local + Sales Log + Itemized Sales + Audit Log</span></div>
@@ -5130,16 +5191,16 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
       const user = getSessionUser();
       if (!user || user.role !== "Super Admin" || !pendingDayDelete) return;
 
-      const { dateKey, reason } = pendingDayDelete;
+      const { startDate, endDate, rangeLabel, reason } = pendingDayDelete;
       const records = getRecords();
-      const remaining = records.filter(r => extractDateKeyFromTimestamp(r.timestamp) !== dateKey);
+      const remaining = records.filter(r => !isDateKeyInRange(extractDateKeyFromTimestamp(r.timestamp), startDate, endDate));
       const deletedCount = records.length - remaining.length;
       saveRecords(remaining);
 
       recordAudit(
-        "Deleted Day-Wise Data",
-        `Date: ${dateKey} | Deleted ${deletedCount} local order(s) | Reason: ${reason}`,
-        `DAY-${dateKey}`
+        "Deleted Date-Range Data",
+        `Range: ${rangeLabel} | Deleted ${deletedCount} local order(s) | Reason: ${reason}`,
+        `RANGE-${startDate}_${endDate}`
       );
 
       const settings = getSettings();
@@ -5150,7 +5211,10 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
           headers: { "Content-Type": "text/plain;charset=utf-8" },
           body: JSON.stringify({
             action: "delete_day_data",
-            dateKey,
+            startDate,
+            endDate,
+            dateKey: startDate,
+            rangeLabel,
             reason,
             staffName: user.name,
             staffMobile: user.mobile,
@@ -5161,7 +5225,7 @@ Explore our freshly curated artisanal delicacies &amp; coastal treasures. Reply 
 
       pendingDayDelete = null;
       closeModal("dayDeleteConfirmModal");
-      alert(`Day data for ${dateKey} has been cleared (${deletedCount} local order(s) removed) and logged in Audit Log. Reason: "${reason}".`);
+      alert(`Entries for ${rangeLabel} have been cleared (${deletedCount} local order(s) removed) and logged in Audit Log. Reason: "${reason}".`);
     }
 
     function closeModal(id) {
@@ -5841,7 +5905,7 @@ Explore our freshly curated selection! Reply here to place your order.`;
         return gt === tail10;
       });
       const orderAmt = Number(entry.totalAmount) || 0;
-      const orderTs = String(entry.timestamp || new Date().toLocaleString("en-IN"));
+      const orderTs = String(entry.timestamp || formatNowDDMMMYYYYTime());
       const orderKey = `${orderTs}||${orderAmt}`;
 
       if (idx === -1) {
